@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="PharmaMind">
+  <rect width="64" height="64" rx="18" fill="#047857" />
+  <g transform="rotate(-42 32 32)">
+    <rect x="13" y="23" width="38" height="18" rx="9" fill="#ECFDF5" />
+    <path d="M32 23h10a9 9 0 0 1 0 18H32z" fill="#34D399" />
+    <rect x="31" y="23" width="1.5" height="18" fill="#047857" opacity="0.35" />
+  </g>
+</svg>
