@@ -51,3 +51,10 @@ def require_roles(*allowed_roles: UserRole) -> Callable[[AuthContext], AuthConte
 
 
 OwnerAuth = Annotated[AuthContext, Depends(require_roles(UserRole.OWNER))]
+ProductViewerAuth = Annotated[
+    AuthContext,
+    Depends(require_roles(UserRole.OWNER, UserRole.MANAGER, UserRole.EMPLOYEE)),
+]
+ProductEditorAuth = Annotated[
+    AuthContext, Depends(require_roles(UserRole.OWNER, UserRole.MANAGER))
+]

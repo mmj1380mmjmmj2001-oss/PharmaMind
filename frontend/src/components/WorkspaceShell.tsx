@@ -25,7 +25,7 @@ import { roleLabels } from '../lib/labels'
 import BrandMark from './BrandMark'
 import FormAlert from './FormAlert'
 
-type ActivePage = 'dashboard' | 'staff'
+type ActivePage = 'dashboard' | 'staff' | 'products'
 
 type NavEntry = {
   label: string
@@ -38,7 +38,7 @@ type NavEntry = {
 
 const workspaceNav: NavEntry[] = [
   { label: 'داشبورد', icon: LayoutDashboard, to: '/', page: 'dashboard' },
-  { label: 'محصولات', icon: Package, badge: 'به‌زودی' },
+  { label: 'محصولات', icon: Package, to: '/products', page: 'products' },
   { label: 'موجودی و انبار', icon: Boxes, badge: 'به‌زودی' },
   { label: 'خرید و تأمین', icon: ShoppingCart, badge: 'به‌زودی' },
   { label: 'گزارش‌ها', icon: BarChart3, badge: 'به‌زودی' },
@@ -165,7 +165,12 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
   const pharmacyName = user.pharmacy?.name ?? 'داروخانه'
   const roleLabel = roleLabels[user.role]
   const avatarLetter = user.full_name.trim().charAt(0) || 'ک'
-  const pageTitle = activePage === 'staff' ? 'کاربران و دسترسی‌ها' : 'پیشخوان'
+  const pageTitles: Record<ActivePage, string> = {
+    dashboard: 'پیشخوان',
+    staff: 'کاربران و دسترسی‌ها',
+    products: 'کاتالوگ محصولات',
+  }
+  const pageTitle = pageTitles[activePage]
 
   const visibleManagementNav = managementNav.filter((item) => !item.ownerOnly || isOwner)
   const mobileNav: NavEntry[] = [
@@ -217,7 +222,7 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
               <p className="text-xs font-bold text-slate-700">گام بعدی</p>
             </div>
             <p className="mt-2.5 text-xs leading-5 text-slate-500">
-              ثبت محصولات، دسته‌بندی و قیمت‌ها در مرحله بعد اضافه می‌شود.
+              ثبت موجودی، تاریخ انقضا و هشدارهای کمبود در مرحله بعد اضافه می‌شود.
             </p>
           </div>
           <p className="mt-3 text-center text-[10px] text-slate-400">

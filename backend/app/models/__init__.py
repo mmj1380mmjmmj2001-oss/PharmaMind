@@ -5,7 +5,8 @@ uses when generating migrations.
 """
 
 from app.models.pharmacy import Pharmacy
+from app.models.product import Product
 from app.models.user import User, UserRole
 from app.models.user_session import UserSession
 
-__all__ = ["Pharmacy", "User", "UserRole", "UserSession"]
+__all__ = ["Pharmacy", "Product", "User", "UserRole", "UserSession"]

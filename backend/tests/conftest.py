@@ -56,7 +56,10 @@ def apply_migrations() -> None:
 def _clear_all_tables() -> None:
     with engine.begin() as connection:
         connection.execute(
-            text("TRUNCATE TABLE user_sessions, users, pharmacies RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE TABLE user_sessions, users, products, pharmacies "
+                "RESTART IDENTITY CASCADE"
+            )
         )
 
 

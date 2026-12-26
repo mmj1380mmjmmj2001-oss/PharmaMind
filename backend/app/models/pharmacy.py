@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 if TYPE_CHECKING:
+    from app.models.product import Product
     from app.models.user import User
 
 
@@ -32,6 +33,10 @@ class Pharmacy(Base):
     )
 
     users: Mapped[list["User"]] = relationship(
+        back_populates="pharmacy",
+        cascade="all, delete-orphan",
+    )
+    products: Mapped[list["Product"]] = relationship(
         back_populates="pharmacy",
         cascade="all, delete-orphan",
     )

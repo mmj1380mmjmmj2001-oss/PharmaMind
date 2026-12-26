@@ -57,6 +57,49 @@ export type StaffUpdatePayload = {
   is_active?: boolean
 }
 
+export type ProductStatusFilter = 'active' | 'archived'
+
+export type Product = {
+  id: string
+  name: string
+  generic_name: string | null
+  barcode: string | null
+  category: string | null
+  company: string | null
+  packaging: string | null
+  unit: string
+  shelf_location: string | null
+  purchase_price_irr: number | null
+  selling_price_irr: number | null
+  reorder_point: number
+  is_archived: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type ProductCreatePayload = {
+  name: string
+  generic_name: string | null
+  barcode: string | null
+  category: string | null
+  company: string | null
+  packaging: string | null
+  unit: string
+  shelf_location: string | null
+  purchase_price_irr: number | null
+  selling_price_irr: number | null
+  reorder_point: number
+}
+
+export type ProductUpdatePayload = Partial<ProductCreatePayload> & {
+  is_archived?: boolean
+}
+
+export type ProductListParams = {
+  search?: string
+  status?: ProductStatusFilter | 'all'
+}
+
 export type RegisterPayload = {
   pharmacy_name: string
   license_number?: string | null
@@ -88,7 +131,7 @@ const defaultErrorMessages: Record<number, string> = {
   401: 'نشست شما معتبر نیست یا منقضی شده است. لطفاً دوباره وارد شوید.',
   403: 'اجازه انجام این عملیات را ندارید.',
   404: 'مورد درخواستی پیدا نشد.',
-  409: 'این شماره موبایل قبلاً ثبت شده است. اگر حساب دارید، وارد شوید.',
+  409: 'این مقدار قبلاً ثبت شده است. لطفاً مقدار دیگری وارد کنید.',
   422: 'اطلاعات واردشده معتبر نیست. لطفاً فیلدها را بررسی کنید.',
   429: 'درخواست‌های بیش از حد؛ کمی بعد دوباره تلاش کنید.',
   500: 'خطای غیرمنتظره‌ای در سرور رخ داد. لطفاً دوباره تلاش کنید.',
@@ -200,4 +243,30 @@ export function updateStaffMember(
   payload: StaffUpdatePayload,
 ): Promise<User> {
   return request<User>(`/staff/${staffId}`, { method: 'PATCH', body: payload })
+}
+
+export function listProducts(
+  params: ProductListParams = {},
+  signal?: AbortSignal,
+): Promise<Product[]> {
+  const query = new URLSearchParams()
+  if (params.search?.trim()) {
+    query.set('search', params.search.trim())
+  }
+  if (params.status) {
+    query.set('status', params.status)
+  }
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return request<Product[]>(`/products${suffix}`, { signal })
+}
+
+export function createProduct(payload: ProductCreatePayload): Promise<Product> {
+  return request<Product>('/products', { method: 'POST', body: payload })
+}
+
+export function updateProduct(
+  productId: string,
+  payload: ProductUpdatePayload,
+): Promise<Product> {
+  return request<Product>(`/products/${productId}`, { method: 'PATCH', body: payload })
 }

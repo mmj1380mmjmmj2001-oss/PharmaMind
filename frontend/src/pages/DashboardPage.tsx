@@ -24,7 +24,7 @@ import { Link } from 'react-router-dom'
 
 import { useAuth } from '../auth/useAuth'
 import WorkspaceShell from '../components/WorkspaceShell'
-import { getHealth, getReadiness } from '../lib/api'
+import { getHealth, getReadiness, listProducts } from '../lib/api'
 import { appVersion } from '../lib/app-info'
 import { formatMobileForDisplay, toPersianDigits } from '../lib/format'
 import { roleLabels } from '../lib/labels'
@@ -49,13 +49,13 @@ const nextSteps = [
   },
   {
     title: 'محصولات و دسته‌بندی دارو',
-    description: 'ثبت دارو، دسته‌ها، قیمت‌ها و مکان نگهداری.',
-    state: 'next' as const,
+    description: 'ثبت دارو، بارکد، قیمت‌ها، مکان قفسه و بایگانی محصولات.',
+    state: 'done' as const,
   },
   {
     title: 'موجودی، هشدارها و گزارش‌ها',
     description: 'ثبت موجودی، تاریخ انقضا، هشدارها و خروجی اکسل.',
-    state: 'planned' as const,
+    state: 'next' as const,
   },
   {
     title: 'تحلیل هوشمند و بازارگاه',
@@ -93,11 +93,13 @@ function AccountItem({
 
 function StatCard({
   title,
+  value = '—',
   caption,
   icon: Icon,
   tone,
 }: {
   title: string
+  value?: string
   caption: string
   icon: LucideIcon
   tone: 'emerald' | 'sky' | 'amber' | 'rose'
@@ -114,7 +116,7 @@ function StatCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-slate-500">{title}</p>
-          <p className="mt-3 text-3xl font-extrabold leading-none text-slate-900">—</p>
+          <p className="mt-3 text-3xl font-extrabold leading-none text-slate-900">{value}</p>
         </div>
         <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${tones[tone]}`}>
           <Icon size={20} strokeWidth={2} aria-hidden="true" />
@@ -193,6 +195,35 @@ export default function DashboardPage() {
   const [apiVersion, setApiVersion] = useState<string | null>(null)
   const [dbStatus, setDbStatus] = useState<ConnectionStatus>('checking')
   const [checkRound, setCheckRound] = useState(0)
+  const [catalogResult, setCatalogResult] = useState<{
+    round: number
+    stats: { active: number; archived: number } | null
+  } | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    Promise.all([
+      listProducts({ status: 'active' }, controller.signal),
+      listProducts({ status: 'archived' }, controller.signal),
+    ])
+      .then(([activeProducts, archivedProducts]) => {
+        if (controller.signal.aborted) return
+        setCatalogResult({
+          round: checkRound,
+          stats: {
+            active: activeProducts.length,
+            archived: archivedProducts.length,
+          },
+        })
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setCatalogResult({ round: checkRound, stats: null })
+      })
+
+    return () => controller.abort()
+  }, [checkRound])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -242,6 +273,21 @@ export default function DashboardPage() {
   const pharmacyName = user.pharmacy?.name ?? 'داروخانه'
   const licenseNumber = user.pharmacy?.license_number
   const roleLabel = roleLabels[user.role]
+  const catalogLoading = catalogResult?.round !== checkRound
+  const catalogStats = catalogLoading ? null : (catalogResult?.stats ?? null)
+  const catalogStatus = catalogLoading ? 'loading' : catalogStats ? 'ready' : 'error'
+  const catalogValue =
+    catalogStatus === 'ready' && catalogStats ? toPersianDigits(catalogStats.active) : '—'
+  const catalogCaption =
+    catalogStatus === 'loading'
+      ? 'در حال دریافت آمار کاتالوگ...'
+      : catalogStatus === 'error' || !catalogStats
+        ? 'دریافت آمار کاتالوگ انجام نشد؛ دوباره بررسی کنید.'
+        : catalogStats.active === 0
+          ? 'هنوز محصولی ثبت نشده است؛ از بخش محصولات اولین دارو را اضافه کنید.'
+          : catalogStats.archived > 0
+            ? `${toPersianDigits(catalogStats.archived)} محصول در بایگانی نگهداری می‌شود.`
+            : 'همه محصولات فعال هستند و محصول بایگانی‌شده‌ای وجود ندارد.'
 
   return (
     <WorkspaceShell activePage="dashboard">
@@ -273,7 +319,7 @@ export default function DashboardPage() {
             </h2>
             <p className="mt-3 max-w-xl text-sm leading-7 text-emerald-50/85 sm:text-[15px]">
               {isOwner
-                ? `حساب شما با نشست امن فعال است. اطلاعات داروخانه «${pharmacyName}» نمایش داده می‌شود؛ همکاران خود را تعریف کنید و نقش هر نفر را مدیریت کنید.`
+                ? `حساب شما با نشست امن فعال است. اطلاعات داروخانه «${pharmacyName}» نمایش داده می‌شود؛ کاتالوگ داروها را کامل کنید و همکاران خود را مدیریت کنید.`
                 : `حساب شما با نشست امن فعال است. اطلاعات داروخانه «${pharmacyName}» نمایش داده می‌شود و دسترسی‌های شما بر اساس نقش «${roleLabel}» تعیین شده است.`}
             </p>
 
@@ -300,17 +346,24 @@ export default function DashboardPage() {
               </span>
             </div>
 
-            {isOwner && (
-              <div className="mt-5">
+            <div className="mt-5 flex flex-wrap gap-2.5">
+              <Link
+                to="/products"
+                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-emerald-800 shadow-lg shadow-emerald-950/10 transition-colors hover:bg-emerald-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800"
+              >
+                <Package size={16} aria-hidden="true" />
+                مشاهده کاتالوگ محصولات
+              </Link>
+              {isOwner && (
                 <Link
                   to="/staff"
-                  className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-emerald-800 shadow-lg shadow-emerald-950/10 transition-colors hover:bg-emerald-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800"
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800"
                 >
                   <Users size={16} aria-hidden="true" />
                   مدیریت کاربران و دسترسی‌ها
                 </Link>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           <div className="relative hidden w-64 shrink-0 lg:block" aria-hidden="true">
@@ -375,26 +428,27 @@ export default function DashboardPage() {
         </dl>
       </section>
 
-      {/* Summary cards - intentionally empty until real inventory data exists */}
+      {/* Summary cards - only catalog stats are real; inventory stats wait for stock data */}
       <section
         className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
         aria-label="خلاصه وضعیت"
       >
         <StatCard
-          title="محصولات ثبت‌شده"
-          caption="پس از تکمیل ماژول محصولات نمایش داده می‌شود."
+          title="محصولات فعال"
+          value={catalogValue}
+          caption={catalogCaption}
           icon={Package}
           tone="emerald"
         />
         <StatCard
           title="ارزش موجودی"
-          caption="مبلغ به تومان، پس از ثبت موجودی محاسبه می‌شود."
+          caption="پس از ثبت موجودی، ارزش کل موجودی به تومان محاسبه می‌شود."
           icon={Wallet}
           tone="sky"
         />
         <StatCard
           title="هشدار کمبود موجودی"
-          caption="بر اساس نقطه سفارش هر محصول فعال می‌شود."
+          caption="پس از ثبت موجودی و نقطه سفارش هر محصول فعال می‌شود."
           icon={AlertTriangle}
           tone="amber"
         />
@@ -532,8 +586,8 @@ export default function DashboardPage() {
           <div className="mt-6 flex items-start gap-2.5 rounded-2xl bg-slate-50 p-4 ring-1 ring-inset ring-slate-200/70">
             <ShieldCheck size={17} className="mt-0.5 shrink-0 text-emerald-700" aria-hidden="true" />
             <p className="text-xs leading-6 text-slate-600">
-              همه آمار موجودی عمداً خالی هستند؛ تا زمان اتصال داده‌های واقعی، هیچ آمار نمونه یا
-              ساختگی نمایش داده نمی‌شود.
+              آمار محصولات از کاتالوگ واقعی داروخانه شما خوانده می‌شود؛ آمار موجودی تا تکمیل
+              ماژول انبار عمداً خالی است و هیچ داده ساختگی نمایش داده نمی‌شود.
             </p>
           </div>
         </section>
