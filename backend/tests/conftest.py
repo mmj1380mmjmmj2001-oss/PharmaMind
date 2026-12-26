@@ -1,4 +1,4 @@
-"""Shared pytest configuration.
+"""Shared pytest configuration and fixtures.
 
 Tests run against TEST_DATABASE_URL, never against the normal development
 database. The database name must end with "_test" as an extra safeguard.
@@ -9,6 +9,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 from dotenv import dotenv_values
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -31,14 +32,55 @@ if not _test_db_name.endswith("_test"):
 # These must be set before importing the application's settings and engine.
 os.environ["DATABASE_URL"] = _test_database_url
 os.environ["APP_ENV"] = "test"
+os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 
 import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
 
+from app.core.database import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def apply_migrations() -> None:
+    """Apply all Alembic migrations to the test database once per test run."""
+
+    alembic_config = Config(str(BACKEND_DIR / "alembic.ini"))
+    alembic_config.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    command.upgrade(alembic_config, "head")
+
+
+def _clear_all_tables() -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text("TRUNCATE TABLE user_sessions, users, pharmacies RESTART IDENTITY CASCADE")
+        )
+
+
+@pytest.fixture(autouse=True)
+def empty_database(apply_migrations: None) -> Generator[None, None, None]:
+    """Give every test a clean database and leave it clean afterwards."""
+
+    _clear_all_tables()
+    yield
+    _clear_all_tables()
 
 
 @pytest.fixture
 def client() -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def db() -> Generator[Session, None, None]:
+    """Direct database session for assertions inside tests."""
+
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()

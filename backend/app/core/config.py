@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -25,7 +26,7 @@ class Settings(BaseSettings):
 
     app_name: str = "PharmaMind AI"
     app_env: Literal["development", "test", "production"] = "development"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     api_v1_prefix: str = "/api/v1"
 
     # SQLAlchemy connection URL, for example:
@@ -34,6 +35,30 @@ class Settings(BaseSettings):
 
     # Used only by the automated tests. The database name must end in "_test".
     test_database_url: str | None = None
+
+    # Authentication session settings.
+    session_cookie_name: str = "pm_session"
+    session_ttl_hours: int = Field(default=168, ge=1, le=720)
+
+    # Comma-separated browser origins allowed to send state-changing requests.
+    # Same-origin requests are always allowed automatically.
+    allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def session_cookie_secure(self) -> bool:
+        """Require HTTPS for the session cookie in production."""
+
+        return self.app_env == "production"
+
+    @property
+    def allowed_origin_set(self) -> set[str]:
+        """Normalized set of explicitly allowed browser origins."""
+
+        return {
+            origin.strip().rstrip("/")
+            for origin in self.allowed_origins.split(",")
+            if origin.strip()
+        }
 
 
 @lru_cache

@@ -4,11 +4,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
+from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.core.config import get_settings
 from app.core.database import engine
+
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 @asynccontextmanager
@@ -26,7 +29,7 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         description=(
             "AI-powered pharmacy management platform. "
-            "This release contains the foundation and health checks only."
+            "M1 includes pharmacy registration, secure sessions, and a protected dashboard."
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -34,14 +37,29 @@ def create_app() -> FastAPI:
     )
 
     @application.middleware("http")
-    async def add_security_headers(request: Request, call_next) -> Response:
+    async def security_middleware(request: Request, call_next) -> Response:
+        # Basic same-origin protection for state-changing cookie requests.
+        if request.method in UNSAFE_METHODS:
+            origin = request.headers.get("origin")
+            if origin:
+                request_origin = f"{request.url.scheme}://{request.url.netloc}"
+                allowed_origins = settings.allowed_origin_set | {request_origin}
+                if origin.rstrip("/") not in allowed_origins:
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "درخواست از مبدأ نامعتبر رد شد."},
+                    )
+
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.url.path.startswith(settings.api_v1_prefix):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     application.include_router(health_router, prefix=settings.api_v1_prefix)
+    application.include_router(auth_router, prefix=settings.api_v1_prefix)
     return application
 
 

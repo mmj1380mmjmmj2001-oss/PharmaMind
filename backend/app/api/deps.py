@@ -1,0 +1,50 @@
+"""Shared FastAPI dependencies for authentication and role checks."""
+
+from collections.abc import Callable
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.models import UserRole
+from app.services.auth_service import AuthContext, resolve_session
+
+
+def get_current_auth(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthContext:
+    """Resolve the signed-in user from the HttpOnly session cookie."""
+
+    settings = get_settings()
+    raw_token = request.cookies.get(settings.session_cookie_name)
+    auth = resolve_session(db, raw_token)
+    if auth is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="نشست شما معتبر نیست یا منقضی شده است. لطفاً دوباره وارد شوید.",
+        )
+    return auth
+
+
+CurrentAuth = Annotated[AuthContext, Depends(get_current_auth)]
+
+
+def require_roles(*allowed_roles: UserRole) -> Callable[[AuthContext], AuthContext]:
+    """Build a dependency that allows only the listed roles.
+
+    Usage in a later milestone:
+        OwnerAuth = Annotated[AuthContext, Depends(require_roles(UserRole.OWNER))]
+    """
+
+    def role_checker(auth: CurrentAuth) -> AuthContext:
+        if auth.user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="شما به این بخش دسترسی ندارید.",
+            )
+        return auth
+
+    return role_checker

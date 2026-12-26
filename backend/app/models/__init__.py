@@ -1,0 +1,11 @@
+"""SQLAlchemy database models.
+
+Importing this package registers every model on Base.metadata, which Alembic
+uses when generating migrations.
+"""
+
+from app.models.pharmacy import Pharmacy
+from app.models.user import User, UserRole
+from app.models.user_session import UserSession
+
+__all__ = ["Pharmacy", "User", "UserRole", "UserSession"]
