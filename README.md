@@ -3,47 +3,53 @@
 AI-powered pharmacy management and pharmaceutical intelligence platform, designed
 for pharmacies in Iran and built to support future international expansion.
 
-The current milestone is **M3 — Product catalog (add, edit, archive, and
-search)** (version `0.4.0`):
+The current milestone is **M4 — Inventory (batches, expiry dates, stock
+receiving, counts, adjustments, and movement history)** (version `0.5.0`):
 
-- Pharmacy-owned product catalog with name, optional generic name / active
-  ingredient, barcode, category, manufacturer, packaging, unit, shelf location,
-  purchase and selling prices, and reorder point
-- Any signed-in pharmacy user can search and browse products; pharmacy owners
-  and managers can add, edit, archive, and restore products
-- Employees get a read-only catalog page, and the API rejects their
-  create/edit/archive attempts with `403`
-- Barcodes are optional; Persian/Latin digits, spaces, and dashes are accepted
-  and normalized to 4–64 digits. Reusing a barcode within the same pharmacy
-  returns `409`, including when the existing product is archived
-- Prices are entered and displayed in toman and stored as whole-number Iranian
-  rials (IRR, ×10 conversion). Empty prices mean "not recorded"
-- Products are archived instead of hard-deleted so future stock history and
-  reports stay intact; there is no delete endpoint
-- Search covers name, generic name, barcode, category, company, packaging,
-  unit, and shelf location; it accepts Persian and Latin digits, is
-  case-insensitive, and treats `%` and `_` as plain text
-- Status tabs show active, archived, or all products; results are ordered by
-  name and all matching rows are returned (no pagination yet)
-- Cross-pharmacy isolation: catalog queries always use the signed-in user's
-  pharmacy; another pharmacy's product returns `404`
-- The dashboard shows real active and archived catalog counts; inventory value,
-  low-stock, and expiry statistics remain `—` until M4/M5
-- Responsive, Persian-first RTL catalog UI with Jalali dates and server-side
-  role enforcement
-- Automated backend tests covering catalog permissions, validation, barcode
-  uniqueness, search, archiving, and two-pharmacy isolation
+- Pharmacy-owned stock batches identified by product, batch number, and expiry
+  date, with an immutable movement history for every quantity change
+- Any signed-in pharmacy user (`owner`, `manager`, or `employee`) can view batch
+  lists, the inventory summary, and movement history, and can receive stock,
+  record physical counts, and make reasoned adjustments
+- Staff receive stock against an active product with a batch number, a Jalali
+  expiry date (stored as a calendar `DATE`), and a quantity. The same product,
+  batch number, and expiry adds to the existing batch; the same batch number
+  with a different expiry is rejected with `409`
+- Expiry dates before today in Tehran are rejected (`422`), as are receipts for
+  archived products (`409`). Batch numbers accept Persian or Latin digits and
+  are normalized to Latin digits
+- Counts set a batch to the physically counted quantity (0 to 1,000,000),
+  including zero-delta counts; adjustments require a non-zero signed delta and
+  a mandatory reason. Quantities can never go below zero or above 1,000,000
+- Movements are append-only: every receipt, count, and adjustment records the
+  batch, quantity delta, resulting quantity, note, user name, role, and UTC
+  time. There are no edit or delete routes for batches or movements
+- Batch browsing supports search (product name, generic name, barcode, shelf
+  location, and batch number; Persian/Latin digits; literal `%`/`_`), expiry
+  status filters (`in_stock`, `expiring_soon`, `expired`, `all`), and an
+  optional `product_id`
+- The dashboard shows real catalog and inventory statistics: active and
+  archived products, inventory value based on purchase price (shown in toman),
+  low-stock active products (excluding expired batches), and batches expiring
+  within 90 days. Unpriced batches are reported separately and never counted as
+  zero-value stock
+- Cross-pharmacy isolation: every batch, movement, operation, and summary is
+  scoped to the signed-in user's pharmacy; another pharmacy's product or batch
+  returns `404`
+- Responsive, Persian-first RTL inventory UI with Jalali date selectors and
+  server-side role enforcement
+- Automated backend tests covering inventory operations, validation, expiry
+  boundaries, history ordering, summary math, roles, and two-pharmacy isolation
 
-M3 builds on **M2** (staff accounts, roles, and cross-pharmacy isolation),
-**M1** (pharmacy registration, Argon2id passwords, server-side `HttpOnly`
-cookie sessions, protected login/logout) and the **M0 foundation** (FastAPI,
-PostgreSQL, SQLAlchemy, Alembic, React + TypeScript + Vite, Tailwind CSS,
-Vazirmatn).
+M4 builds on **M3** (product catalog), **M2** (staff accounts, roles, and
+cross-pharmacy isolation), **M1** (pharmacy registration, Argon2id passwords,
+server-side `HttpOnly` cookie sessions, protected login/logout), and the **M0
+foundation** (FastAPI, PostgreSQL, SQLAlchemy, Alembic, React + TypeScript +
+Vite, Tailwind CSS, Vazirmatn).
 
-M3 adds one database migration, `2788b5811f34_create_products.py`, which creates
-the `products` table. Stock batches, expiry tracking, and movement history
-arrive in M4. No real patient data is used, and there is no fake sample data in
-the interface.
+M4 adds one database migration, `6551c1b995d7_create_inventory_batches_and_stock_.py`,
+which creates the `inventory_batches` and `stock_movements` tables. No real
+patient data is used, and there is no fake sample data in the interface.
 
 For a beginner-friendly explanation of the design, read
 [`docs/architecture.md`](docs/architecture.md).
@@ -58,11 +64,13 @@ For a beginner-friendly explanation of the design, read
 │   │   │   ├── auth.py             Register, login, logout, current user
 │   │   │   ├── staff.py            Owner-only staff management endpoints
 │   │   │   ├── products.py         Catalog list/search, create, edit, archive
+│   │   │   ├── inventory.py        Stock batches, receiving, counts, adjustments, history, summary
 │   │   │   ├── deps.py             Current-user dependency and role checks
 │   │   │   └── health.py           Health and database readiness
 │   │   ├── core/
 │   │   │   ├── config.py           Settings from environment and .env
 │   │   │   ├── database.py         SQLAlchemy engine and session factory
+│   │   │   ├── inventory.py        Stock quantity limit and near-expiry window
 │   │   │   ├── phone.py            Iranian mobile normalization
 │   │   │   ├── security.py         Argon2id and session-token helpers
 │   │   │   └── text.py             Digit and barcode normalization
@@ -70,25 +78,30 @@ For a beginner-friendly explanation of the design, read
 │   │   │   ├── pharmacy.py
 │   │   │   ├── user.py
 │   │   │   ├── user_session.py
-│   │   │   └── product.py
+│   │   │   ├── product.py
+│   │   │   └── inventory.py        InventoryBatch and StockMovement tables
 │   │   ├── schemas/
 │   │   │   ├── auth.py             Auth request/response shapes
 │   │   │   ├── staff.py            Staff create/update request shapes
-│   │   │   └── products.py         Product create/update/output shapes
+│   │   │   ├── products.py         Product create/update/output shapes
+│   │   │   └── inventory.py        Inventory request/response shapes
 │   │   ├── services/
 │   │   │   ├── auth_service.py     Authentication business rules
 │   │   │   ├── staff_service.py    Staff rules and tenant isolation
-│   │   │   └── product_service.py  Catalog rules, search, and tenant isolation
+│   │   │   ├── product_service.py  Catalog rules, search, and tenant isolation
+│   │   │   └── inventory_service.py  Inventory rules, expiry status, summary math
 │   │   └── main.py                 App entry point and security headers
 │   ├── alembic/
 │   │   └── versions/
 │   │       ├── de3aba9328f2_create_pharmacies_users_and_sessions.py
-│   │       └── 2788b5811f34_create_products.py
+│   │       ├── 2788b5811f34_create_products.py
+│   │       └── 6551c1b995d7_create_inventory_batches_and_stock_.py
 │   ├── tests/
 │   │   ├── conftest.py             Test database safeguards and fixtures
 │   │   ├── test_auth.py            Registration, login, sessions, CSRF
 │   │   ├── test_staff.py           Staff roles, permissions, isolation
 │   │   ├── test_products.py        Catalog CRUD, search, isolation, roles
+│   │   ├── test_inventory.py       Batches, expiry, counts, adjustments, summary, roles, isolation
 │   │   ├── test_health.py          Health, readiness, security headers
 │   │   └── test_phone.py           Mobile normalization cases
 │   ├── .env.example                Template for local configuration
@@ -105,15 +118,16 @@ For a beginner-friendly explanation of the design, read
 │       ├── lib/
 │       │   ├── api.ts              Typed API client
 │       │   ├── app-info.ts         Shared application version
-│       │   ├── format.ts           Digits, mobile, Jalali, toman/IRR, barcode
+│       │   ├── format.ts           Digits, Jalali conversion, toman/IRR, signed quantities
 │       │   ├── labels.ts           Persian role labels
 │       │   └── styles.ts           Shared form styles
 │       ├── pages/
 │       │   ├── LoginPage.tsx
 │       │   ├── RegisterPage.tsx
-│       │   ├── DashboardPage.tsx   Protected workspace dashboard
+│       │   ├── DashboardPage.tsx   Protected workspace dashboard and live stats
 │       │   ├── StaffPage.tsx       Owner-only staff management page
-│       │   └── ProductsPage.tsx    Role-aware product catalog and search
+│       │   ├── ProductsPage.tsx    Role-aware product catalog and search
+│       │   └── InventoryPage.tsx   Batches, receiving, counts, adjustments, history
 │       ├── App.tsx                 Routes
 │       ├── main.tsx                Providers and entry point
 │       └── index.css               Tailwind CSS and RTL base styles
@@ -134,12 +148,14 @@ For a beginner-friendly explanation of the design, read
 | PostgreSQL | 16.16 | Store application data |
 | `uv` | 0.14.0 | Manage the Python version and packages |
 
-Key packages added in M1 (reused by M2 and M3):
+Key packages added in M1 (reused by M2–M4):
 
 - Backend: `argon2-cffi` 25.1.0
 - Frontend: `react-router-dom` 7.18.8
 
-M2 and M3 add no new packages.
+M2 and M3 add no new packages. M4 adds `tzdata` 2026.6 to the backend so
+`ZoneInfo("Asia/Tehran")` works reliably on Windows and minimal deployments; it
+adds no new frontend packages.
 
 On a different Windows 10 computer, install Git, Node.js LTS, Python 3.12, and
 PostgreSQL 16 first. `uv` is optional but useful when the official Python
@@ -208,10 +224,10 @@ From `frontend`:
 npm install
 ```
 
-### Updating an existing earlier checkout to M3
+### Updating an existing earlier checkout to M4
 
 The current machine has already done this. On another computer that previously
-had M0, M1, or M2, run from the project root:
+had M0, M1, M2, or M3, run from the project root:
 
 ```powershell
 cd backend
@@ -221,9 +237,10 @@ cd ..\frontend
 npm install
 ```
 
-M3 adds no new packages, but it adds the `products` migration, so these
-commands confirm dependencies and bring the database to the M3 schema. The
-development database has already been upgraded to `2788b5811f34`.
+M4 adds the `tzdata` backend timezone package and the `inventory_batches` and
+`stock_movements` migration, so these commands confirm dependencies and bring
+the database to the M4 schema. The development database has already been
+upgraded to `6551c1b995d7`.
 
 ## Run the application in development
 
@@ -265,8 +282,11 @@ through Vite's development proxy to the backend.
 2. Choose **«ثبت‌نام داروخانه»** and create a pharmacy with its first owner.
    The owner is signed in automatically after successful registration.
 3. The protected dashboard shows the pharmacy name, owner name, role, mobile
-   number, live API/database status, and real active/archived product counts.
-   The owner sees links to **«کاربران و دسترسی‌ها»** and **«محصولات»**.
+   number, live API/database status, and real product and inventory statistics:
+   active products, inventory value, low-stock active products, and batches
+   expiring within 90 days. An empty pharmacy shows zeros, not fake data. The
+   owner sees links to **«کاربران و دسترسی‌ها»**, **«محصولات»**, and
+   **«موجودی و انبار»**.
 4. Open **«کاربران و دسترسی‌ها»** to see the owner account and create a manager
    or employee with a name, mobile number, role, and initial password.
 5. Change a staff member's role from the row menu, or use
@@ -284,18 +304,37 @@ through Vite's development proxy to the backend.
 8. Use **«ویرایش»** to load a product into the form, change fields, and save.
    **«بایگانی»** removes a product from the active list without deleting it.
    Open the archived tab and use **«بازگردانی»** to restore it.
-9. Use **«خروج»** to end the owner session. The server revokes it, not just the
-   browser.
-10. Log in as the manager or employee with the mobile number and password you
-    assigned. A manager can add, edit, archive, and restore products. An
-    employee sees the catalog and search but no add, edit, or archive controls.
-    Neither role sees the staff management link, and visiting `/staff` sends
-    them back to `/`.
+9. Open **«موجودی و انبار»**. The summary cards show in-stock batches, inventory
+   value, low-stock products, and near-expiry batches. In
+   **«ثبت دریافت به انبار»**, choose an active product, enter the batch number,
+   pick the Jalali expiry date (defaults to one year from today; past dates are
+   rejected), quantity, and an optional note, then press
+   **«ثبت دریافت در انبار»**.
+10. Receiving the same product, batch number, and expiry again adds to the
+    existing batch. Using the same batch number with a different expiry is
+    rejected. Archived products keep their existing batches and history but
+    cannot receive new stock.
+11. Use the batch list's **«شمارش»** action to set the physically counted
+    quantity and **«اصلاح موجودی»** to add or subtract stock with a mandatory
+    reason. Counts, adjustments, and receipts are immediately added to
+    **«تاریخچه حرکات انبار»** with the user's name and role; records cannot be
+    edited or deleted.
+12. Search batches with **«جستجو در بچ‌ها»** and switch between **«دارای موجودی»**,
+    **«نزدیک انقضا»**, **«منقضی»**, and **«همه»**. Filter the movement history by
+    **«دریافت»**, **«شمارش»**, and **«اصلاح»**.
+13. Use **«خروج»** to end the owner session. The server revokes it, not just the
+    browser.
+14. Log in as the manager or employee with the mobile number and password you
+    assigned. A manager can add, edit, archive, and restore products; an
+    employee sees the catalog and search read-only. Both manager and employee
+    can view inventory and perform receipts, counts, and adjustments. Neither
+    sees the staff management link, and visiting `/staff` sends them back to
+    `/`.
 
 There are no pre-seeded accounts. Create your own local account through the
-registration page. The interface intentionally shows `—` for inventory
-statistics because stock and expiry records do not exist until M4/M5; product
-counts on the dashboard are real catalog data.
+registration page. Dashboard and inventory numbers are calculated from the
+pharmacy's real catalog, batches, and movements; an empty pharmacy shows zeros
+or an empty-state message.
 
 If the page says a service is disconnected, make sure the backend window is
 still running and PostgreSQL is started.
@@ -407,6 +446,83 @@ Important behavior:
   timestamps, and carry `Cache-Control: no-store`; state-changing requests are
   origin-checked like staff and auth requests.
 
+## Inventory API (M4)
+
+All inventory endpoints are under `/api/v1/inventory`, require a signed-in
+pharmacy user (`owner`, `manager`, or `employee`), and always derive the
+pharmacy from the session. Other roles receive `403` with
+`شما به این بخش دسترسی ندارید.`; signed-out requests receive `401`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/inventory/batches` | List, filter, or search batches |
+| `POST` | `/inventory/receipts` | Receive stock into a new or existing batch (`201`) |
+| `POST` | `/inventory/batches/{batch_id}/count` | Set a batch to its counted quantity |
+| `POST` | `/inventory/batches/{batch_id}/adjustments` | Add or subtract stock with a mandatory reason |
+| `GET` | `/inventory/movements` | Newest-first append-only stock history |
+| `GET` | `/inventory/summary` | Real totals used by the dashboard and inventory page |
+
+Important behavior:
+
+- **Batch identity:** an `inventory_batches` row belongs to one pharmacy and
+  product and is unique by `(pharmacy_id, product_id, batch_number)`, with
+  `quantity_on_hand` always between `0` and `1,000,000`. Expiry is a calendar
+  `DATE`; timestamps are UTC.
+- **Receipts:** `POST /inventory/receipts` requires `product_id`, `batch_number`
+  (1–100 characters, Persian/Latin digits normalized), `expiry_date` (ISO date,
+  not before today in Tehran), and `quantity` (1–1,000,000); `note` is optional
+  (up to 500 characters). The same product, batch number, and expiry adds to
+  the existing batch under a row lock. A different expiry returns `409` with
+  `این شماره بچ برای این محصول قبلاً با تاریخ انقضای دیگری ثبت شده است.`.
+  Past expiry returns `422` with
+  `تاریخ انقضای بچ نمی‌تواند پیش از امروز باشد.`. Archived products return
+  `409` with `امکان ثبت دریافت جدید برای محصول بایگانی‌شده وجود ندارد.`.
+  Exceeding 1,000,000 returns `409` with
+  `حداکثر موجودی هر بچ یک میلیون واحد است.`. Unknown or cross-pharmacy
+  products return `404` with `محصول مورد نظر پیدا نشد.`.
+- **Counts:** `POST /inventory/batches/{batch_id}/count` accepts
+  `counted_quantity` from `0` to `1,000,000` and an optional note. It sets the
+  batch to the counted value and always records a `count` movement, including
+  when the delta is zero.
+- **Adjustments:** `POST /inventory/batches/{batch_id}/adjustments` accepts a
+  non-zero signed `quantity_delta` (within ±1,000,000) and a mandatory `note`
+  (2–500 characters). A decrease below zero returns `409` with
+  `موجودی این بچ برای این مقدار کاهش کافی نیست.`; exceeding 1,000,000 returns
+  `409` with `حداکثر موجودی هر بچ یک میلیون واحد است.`. Unknown or
+  cross-pharmacy batches return `404` with `بچ مورد نظر پیدا نشد.`. Existing
+  batches of archived products remain countable and adjustable.
+- **Operation output:** each operation returns `{batch, movement}` with HTTP
+  `201` for receipts and `200` for counts and adjustments. Every movement stores
+  the batch, product, actor (`performed_by_user_id`), type, `quantity_delta`,
+  `quantity_after`, note, and `created_at`. There are no edit or delete routes
+  for batches or movements.
+- **Batch listing:** `GET /inventory/batches` accepts `search` (up to 100
+  characters), `status=in_stock|expiring_soon|expired|all` (default `in_stock`;
+  all filters except `all` require quantity > 0), and optional `product_id`.
+  `expiring_soon` means expiry from today through 90 days ahead in Tehran;
+  `expired` means before today. Search is case-insensitive over product name,
+  generic name, barcode, shelf location, and batch number, accepting Persian or
+  Latin digits and treating `%`/`_` literally. Results are ordered by expiry
+  date, product name, then batch number. Each row reports `expiry_status`
+  (`valid`, `expiring_soon`, `expired`), `days_until_expiry`, and
+  `product_is_archived`. All matching rows are returned (no pagination yet).
+- **Movement history:** `GET /inventory/movements` accepts optional `product_id`,
+  `batch_id`, `movement_type=receipt|count|adjustment`, and `limit` from 1 to
+  200 (default 50). Results are newest first (`created_at desc, id desc`) and
+  include product, batch, and expiry details, delta, resulting quantity, note,
+  actor name and role, and UTC time.
+- **Summary:** `GET /inventory/summary` returns `in_stock_batches` (quantity > 0),
+  `near_expiry_batches` (quantity > 0, expiry today through 90 days),
+  `expired_batches` (quantity > 0, expiry before today), `inventory_value_irr`
+  (sum of quantity × product `purchase_price_irr` for in-stock batches,
+  including expired), `unpriced_batches` (in-stock batches whose product has no
+  purchase price and are skipped from the value), `low_stock_products` (active
+  products whose sellable quantity, excluding expired batches, is below their
+  reorder point), and `near_expiry_days` (`90`).
+- **Safety:** responses never include `pharmacy_id` or internal actor IDs, use
+  UTC timestamps and `Cache-Control: no-store`, and state-changing requests are
+  origin-checked like the other modules.
+
 ## Run the checks
 
 Backend tests (run from `backend`):
@@ -426,42 +542,64 @@ npm run lint
 npm run build
 ```
 
-**M3 verification results:**
+**M4 verification results:**
 
-- Backend tests: **47 passed** (29 M1 tests + 9 M2 staff tests + 9 M3 product
-  tests)
-- Alembic: the M3 migration `2788b5811f34_create_products.py` was applied to
-  both databases; both are at `2788b5811f34` (head), `alembic check` reports no
+- Backend tests: **56 passed** (29 M1 tests + 9 M2 staff tests + 9 M3 product
+  tests + 9 M4 inventory tests)
+- Alembic: the M4 migration
+  `6551c1b995d7_create_inventory_batches_and_stock_.py` is applied to both
+  databases; both are at `6551c1b995d7` (head), `alembic check` reports no
   pending operations, and a downgrade → upgrade round-trip succeeded on the
   isolated test database
 - Frontend lint: **clean**
 - Frontend production build: **succeeded**
-- Browser flow verified end to end against an isolated test database: owner
-  registration → dashboard shows real zero counts and empty inventory stats →
-  catalog page empty state → empty/invalid form validation → create full,
-  minimal, and third products → toman inputs stored as IRR (×10) and shown in
-  toman → barcode normalized to digits-only → search by generic name, Persian
-  digits, unit, shelf, wildcard characters, and empty-state clear → duplicate
-  barcode shows a field error and creates nothing → edit prefills all fields,
-  partial save preserves untouched fields, and clears optional fields → cancel
-  edit changes nothing → archive, archived tab, restore, and all tab
-- Role checks: owner and manager see catalog add/edit/archive controls and can
-  use the API; employee sees the catalog and search read-only, receives `403`
-  on create and update, and sees no action buttons; manager and employee still
-  cannot open `/staff`
-- Isolation checks: a second pharmacy sees an empty catalog and empty API
-  responses; automated tests cover cross-pharmacy `404` on edit, archive, and
-  restore
-- Dashboard shows real active and archived product counts with links to the
-  catalog for every role; inventory value, low-stock, and expiry cards remain
-  `—`
-- Layout audited at desktop 1440 px and mobile 390 px / 320 px for owner,
-  manager, and employee catalog views and dashboards: RTL direction, no
-  horizontal overflow, and no JavaScript exceptions
-- Verified `DELETE /products/{id}` is not exposed and responses contain no
-  `pharmacy_id`, passwords, or session tokens
+- Browser flow verified end to end against an isolated test database:
+  - Signed-out `/inventory` redirects to `/login`, and the inventory APIs return
+    `401`
+  - Owner registration → dashboard shows real zero inventory statistics,
+    version `0.5.0`, and the updated roadmap (M4 done, alerts/reports/Excel
+    next) → empty inventory page shows summary zeros and empty states
+  - Receipt form defaults to a Jalali expiry one year ahead, requires an active
+    product, and rejects empty fields, a past expiry date, and quantities over
+    1,000,000 without creating records
+  - Receiving a new batch normalizes Persian batch digits, shows the Jalali
+    expiry and day countdown, records a `+` receipt movement, and updates
+    summary cards (inventory value in toman, unpriced-batch caption, low-stock
+    and near-expiry counts)
+  - Receiving the same product, batch number, and expiry reuses the existing
+    batch and adds to its quantity; the same batch number with another expiry
+    shows the `409` Persian message and changes nothing
+  - Archiving a product keeps its batch listed and marked as archived, removes
+    it from the receipt selector, and rejects new receipts for it; restoring
+    makes it selectable again
+  - Counts prefill the current quantity, record negative and zero deltas, and
+    update the list and summary; adjustments reject zero, missing reason, and
+    overdraw, and record signed increases and decreases
+  - Batch search matches Persian/Latin digits, product fields, and literal `%`;
+    status tabs filter in-stock, near-expiry, expired, and all; movement history
+    tabs filter by receipt, count, and adjustment with newest entries first
+  - Owner, manager, and employee each receive receipts/counts/adjustments
+    attributed to their name and role on the movement history
+  - Inventory responses use `no-store`, omit `pharmacy_id` and internal actor
+    IDs, and expose no edit or delete routes for batches or movements
+- Role and security checks: automated tests verify that owner, manager, and
+  employee can use inventory endpoints while other pharmacy roles receive
+  `403`, signed-out requests receive `401`, and cross-origin state-changing
+  requests are rejected
+- Isolation checks: a second pharmacy sees empty inventory lists, zero summary
+  values, and `404` for another pharmacy's product or batch on receipt, count,
+  and adjustment
+- Dashboard shows live catalog and inventory statistics for every role, with a
+  link to the inventory page
+- Layout audited at desktop 1440 px and mobile 390 px / 320 px for the owner
+  inventory page (including an open action panel), manager and employee views,
+  and the dashboard: RTL direction, no horizontal overflow, and no JavaScript
+  exceptions
 
-The M1 authentication and M2 staff tests remain in the same 47-test suite.
+The M1 authentication, M2 staff, and M3 product tests remain in the same
+56-test suite. The browser verification used the isolated test database, which
+was cleaned afterwards; the development database remains empty at the current
+migration.
 
 The headless-browser script used for the manual verification is a temporary
 testing aid, not part of the application. The committed automated tests are the
@@ -482,16 +620,21 @@ pytest suite and frontend lint/build.
 
 ## Migrations
 
-Two migrations exist under `backend/alembic/versions/`:
+Three migrations exist under `backend/alembic/versions/`:
 
 - `de3aba9328f2_create_pharmacies_users_and_sessions.py` — M1 tables
   `pharmacies`, `users`, and `user_sessions`
 - `2788b5811f34_create_products.py` — M3 `products` table with its
   pharmacy+barcode uniqueness constraint, non-negative price/reorder checks, and
   pharmacy/archive index
+- `6551c1b995d7_create_inventory_batches_and_stock_.py` — M4
+  `inventory_batches` table (pharmacy+product+batch uniqueness, quantity range
+  check, pharmacy/product and pharmacy/expiry indexes) and append-only
+  `stock_movements` table (type/delta/resulting-quantity checks, foreign keys,
+  and query indexes)
 
-M2 did not change the schema. M3's migration has been applied, and both
-databases are at revision `2788b5811f34` (head).
+M2 did not change the schema. M4's migration has been applied, and both
+databases are at revision `6551c1b995d7` (head).
 
 Whenever database models are added or changed in later milestones, create and
 apply a migration from `backend`:
@@ -516,13 +659,15 @@ Review every generated migration before applying it.
 - **M3 — Product catalog (done):** pharmacy-owned products, add/edit/archive/
   restore, search and status filters, toman↔IRR prices, barcode rules, and
   role-aware catalog UI.
-- **M4 — Inventory (next):** batches, expiry dates, stock receiving, counts,
-  adjustments, and movement history.
-- **M5 — Dashboard and alerts:** inventory value, low stock, near-expiry items.
-- **M6 — Excel and reports:** validated import, export, and inventory reports.
-- **M7 — Hardening and release:** security review, broader tests, deployment
-  documentation.
+- **M4 — Inventory (done):** batches, expiry dates, stock receiving, counts,
+  adjustments, append-only movement history, live inventory summary, and
+  role-aware inventory page.
+- **M5 — Alerts, reports, and Excel export (next):** actionable stock and expiry
+  alerts, inventory reports, and validated Excel export/import.
+- **M6 — AI analytics and marketplace (planned):** AI-powered inventory
+  analysis, supplier management, the B2B marketplace, customer loyalty, and
+  authorized external integrations.
+- **Hardening and release:** security review, broader tests, deployment
+  documentation, and pagination/performance work for larger data sets.
 
-Future phases cover AI-powered analytics, supplier management, the B2B
-marketplace, customer loyalty, and authorized external integrations. Those
-features are intentionally outside the MVP.
+These future phases are intentionally outside the current MVP.

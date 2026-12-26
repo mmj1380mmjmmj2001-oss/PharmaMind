@@ -57,8 +57,8 @@ def _clear_all_tables() -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE TABLE user_sessions, users, products, pharmacies "
-                "RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE stock_movements, inventory_batches, user_sessions, "
+                "users, products, pharmacies RESTART IDENTITY CASCADE"
             )
         )
 

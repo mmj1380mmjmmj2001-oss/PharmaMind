@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   BadgeCheck,
+  Boxes,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -24,9 +25,14 @@ import { Link } from 'react-router-dom'
 
 import { useAuth } from '../auth/useAuth'
 import WorkspaceShell from '../components/WorkspaceShell'
-import { getHealth, getReadiness, listProducts } from '../lib/api'
+import { getHealth, getInventorySummary, getReadiness, listProducts } from '../lib/api'
+import type { InventorySummary } from '../lib/api'
 import { appVersion } from '../lib/app-info'
-import { formatMobileForDisplay, toPersianDigits } from '../lib/format'
+import {
+  formatIrrAsToman,
+  formatMobileForDisplay,
+  toPersianDigits,
+} from '../lib/format'
 import { roleLabels } from '../lib/labels'
 
 type ConnectionStatus = 'checking' | 'online' | 'offline'
@@ -53,8 +59,13 @@ const nextSteps = [
     state: 'done' as const,
   },
   {
-    title: 'موجودی، هشدارها و گزارش‌ها',
-    description: 'ثبت موجودی، تاریخ انقضا، هشدارها و خروجی اکسل.',
+    title: 'موجودی، بچ و تاریخ انقضا',
+    description: 'دریافت کالا، شمارش، اصلاح موجودی و تاریخچه حرکات با تاریخ شمسی.',
+    state: 'done' as const,
+  },
+  {
+    title: 'هشدارها، گزارش‌ها و خروجی اکسل',
+    description: 'گزارش‌های موجودی و انقضا، خروجی اکسل و هشدارهای کاربردی.',
     state: 'next' as const,
   },
   {
@@ -195,32 +206,36 @@ export default function DashboardPage() {
   const [apiVersion, setApiVersion] = useState<string | null>(null)
   const [dbStatus, setDbStatus] = useState<ConnectionStatus>('checking')
   const [checkRound, setCheckRound] = useState(0)
-  const [catalogResult, setCatalogResult] = useState<{
+  const [statsResult, setStatsResult] = useState<{
     round: number
-    stats: { active: number; archived: number } | null
+    catalog: { active: number; archived: number } | null
+    inventory: InventorySummary | null
   } | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
 
-    Promise.all([
+    Promise.allSettled([
       listProducts({ status: 'active' }, controller.signal),
       listProducts({ status: 'archived' }, controller.signal),
-    ])
-      .then(([activeProducts, archivedProducts]) => {
-        if (controller.signal.aborted) return
-        setCatalogResult({
-          round: checkRound,
-          stats: {
-            active: activeProducts.length,
-            archived: archivedProducts.length,
-          },
-        })
+      getInventorySummary(controller.signal),
+    ]).then(([activeResult, archivedResult, summaryResult]) => {
+      if (controller.signal.aborted) return
+
+      const catalog =
+        activeResult.status === 'fulfilled' && archivedResult.status === 'fulfilled'
+          ? {
+              active: activeResult.value.length,
+              archived: archivedResult.value.length,
+            }
+          : null
+
+      setStatsResult({
+        round: checkRound,
+        catalog,
+        inventory: summaryResult.status === 'fulfilled' ? summaryResult.value : null,
       })
-      .catch(() => {
-        if (controller.signal.aborted) return
-        setCatalogResult({ round: checkRound, stats: null })
-      })
+    })
 
     return () => controller.abort()
   }, [checkRound])
@@ -273,8 +288,9 @@ export default function DashboardPage() {
   const pharmacyName = user.pharmacy?.name ?? 'داروخانه'
   const licenseNumber = user.pharmacy?.license_number
   const roleLabel = roleLabels[user.role]
-  const catalogLoading = catalogResult?.round !== checkRound
-  const catalogStats = catalogLoading ? null : (catalogResult?.stats ?? null)
+  const catalogLoading = statsResult?.round !== checkRound
+  const catalogStats = catalogLoading ? null : (statsResult?.catalog ?? null)
+  const inventoryStats = catalogLoading ? null : (statsResult?.inventory ?? null)
   const catalogStatus = catalogLoading ? 'loading' : catalogStats ? 'ready' : 'error'
   const catalogValue =
     catalogStatus === 'ready' && catalogStats ? toPersianDigits(catalogStats.active) : '—'
@@ -288,6 +304,50 @@ export default function DashboardPage() {
           : catalogStats.archived > 0
             ? `${toPersianDigits(catalogStats.archived)} محصول در بایگانی نگهداری می‌شود.`
             : 'همه محصولات فعال هستند و محصول بایگانی‌شده‌ای وجود ندارد.'
+
+  const inventoryLoading = catalogLoading
+  const inventoryUnavailableCaption = inventoryLoading
+    ? 'در حال محاسبه آمار موجودی...'
+    : 'دریافت آمار موجودی انجام نشد؛ دوباره بررسی کنید.'
+
+  const inventoryValue = inventoryStats
+    ? `${formatIrrAsToman(inventoryStats.inventory_value_irr)} تومان`
+    : '—'
+  const inventoryValueCaption = inventoryLoading
+    ? 'در حال محاسبه ارزش موجودی...'
+    : !inventoryStats
+      ? inventoryUnavailableCaption
+      : inventoryStats.in_stock_batches === 0
+        ? 'هنوز بچی با موجودی ثبت نشده است؛ از بخش موجودی دریافت را ثبت کنید.'
+        : inventoryStats.unpriced_batches > 0
+          ? `${toPersianDigits(inventoryStats.unpriced_batches)} بچ بدون قیمت خرید دارد؛ ارزش آن‌ها محاسبه نشده است.`
+          : `${toPersianDigits(inventoryStats.in_stock_batches)} بچ دارای موجودی، بر اساس قیمت خرید محصولات.`
+
+  const lowStockValue = inventoryStats
+    ? toPersianDigits(inventoryStats.low_stock_products)
+    : '—'
+  const lowStockCaption = inventoryLoading
+    ? 'در حال بررسی نقطه سفارش محصولات...'
+    : !inventoryStats
+      ? inventoryUnavailableCaption
+      : catalogStats?.active === 0
+        ? 'هنوز محصول فعالی برای بررسی کمبود موجودی ثبت نشده است.'
+        : inventoryStats.low_stock_products === 0
+          ? 'موجودی قابل فروش همه محصولات فعال حداقل به اندازه نقطه سفارش است.'
+          : `${toPersianDigits(inventoryStats.low_stock_products)} محصول فعال کمتر از نقطه سفارش موجودی قابل فروش دارد.`
+
+  const nearExpiryValue = inventoryStats
+    ? toPersianDigits(inventoryStats.near_expiry_batches)
+    : '—'
+  const nearExpiryCaption = inventoryLoading
+    ? 'در حال بررسی تاریخ انقضای بچ‌ها...'
+    : !inventoryStats
+      ? inventoryUnavailableCaption
+      : inventoryStats.near_expiry_batches > 0
+        ? `${toPersianDigits(inventoryStats.near_expiry_batches)} بچ دارای موجودی تا ${toPersianDigits(inventoryStats.near_expiry_days)} روز آینده منقضی می‌شود.`
+        : inventoryStats.expired_batches > 0
+          ? `${toPersianDigits(inventoryStats.expired_batches)} بچ منقضی با موجودی نیاز به بررسی دارد.`
+          : 'بچی نزدیک انقضا یا منقضی با موجودی وجود ندارد.'
 
   return (
     <WorkspaceShell activePage="dashboard">
@@ -319,7 +379,7 @@ export default function DashboardPage() {
             </h2>
             <p className="mt-3 max-w-xl text-sm leading-7 text-emerald-50/85 sm:text-[15px]">
               {isOwner
-                ? `حساب شما با نشست امن فعال است. اطلاعات داروخانه «${pharmacyName}» نمایش داده می‌شود؛ کاتالوگ داروها را کامل کنید و همکاران خود را مدیریت کنید.`
+                ? `حساب شما با نشست امن فعال است. اطلاعات داروخانه «${pharmacyName}» نمایش داده می‌شود؛ کاتالوگ داروها را کامل کنید، موجودی انبار را ثبت کنید و همکاران خود را مدیریت کنید.`
                 : `حساب شما با نشست امن فعال است. اطلاعات داروخانه «${pharmacyName}» نمایش داده می‌شود و دسترسی‌های شما بر اساس نقش «${roleLabel}» تعیین شده است.`}
             </p>
 
@@ -353,6 +413,13 @@ export default function DashboardPage() {
               >
                 <Package size={16} aria-hidden="true" />
                 مشاهده کاتالوگ محصولات
+              </Link>
+              <Link
+                to="/inventory"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800"
+              >
+                <Boxes size={16} aria-hidden="true" />
+                ورود به موجودی و انبار
               </Link>
               {isOwner && (
                 <Link
@@ -428,7 +495,7 @@ export default function DashboardPage() {
         </dl>
       </section>
 
-      {/* Summary cards - only catalog stats are real; inventory stats wait for stock data */}
+      {/* Summary cards - live catalog and inventory statistics */}
       <section
         className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
         aria-label="خلاصه وضعیت"
@@ -442,19 +509,22 @@ export default function DashboardPage() {
         />
         <StatCard
           title="ارزش موجودی"
-          caption="پس از ثبت موجودی، ارزش کل موجودی به تومان محاسبه می‌شود."
+          value={inventoryValue}
+          caption={inventoryValueCaption}
           icon={Wallet}
           tone="sky"
         />
         <StatCard
           title="هشدار کمبود موجودی"
-          caption="پس از ثبت موجودی و نقطه سفارش هر محصول فعال می‌شود."
+          value={lowStockValue}
+          caption={lowStockCaption}
           icon={AlertTriangle}
           tone="amber"
         />
         <StatCard
-          title="اقلام نزدیک انقضا"
-          caption="بر اساس تاریخ انقضای دسته‌های موجود محاسبه می‌شود."
+          title="بچ‌های نزدیک انقضا"
+          value={nearExpiryValue}
+          caption={nearExpiryCaption}
           icon={CalendarClock}
           tone="rose"
         />
@@ -586,8 +656,9 @@ export default function DashboardPage() {
           <div className="mt-6 flex items-start gap-2.5 rounded-2xl bg-slate-50 p-4 ring-1 ring-inset ring-slate-200/70">
             <ShieldCheck size={17} className="mt-0.5 shrink-0 text-emerald-700" aria-hidden="true" />
             <p className="text-xs leading-6 text-slate-600">
-              آمار محصولات از کاتالوگ واقعی داروخانه شما خوانده می‌شود؛ آمار موجودی تا تکمیل
-              ماژول انبار عمداً خالی است و هیچ داده ساختگی نمایش داده نمی‌شود.
+              آمار محصولات و موجودی از داده‌های واقعی داروخانه شما خوانده می‌شود؛ ارزش موجودی
+              بر اساس قیمت خرید، هشدار کمبود بر اساس نقطه سفارش و اقلام نزدیک انقضا بر اساس
+              تاریخ انقضای بچ‌های دارای موجودی محاسبه می‌شوند.
             </p>
           </div>
         </section>

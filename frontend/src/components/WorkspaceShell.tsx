@@ -25,7 +25,7 @@ import { roleLabels } from '../lib/labels'
 import BrandMark from './BrandMark'
 import FormAlert from './FormAlert'
 
-type ActivePage = 'dashboard' | 'staff' | 'products'
+type ActivePage = 'dashboard' | 'staff' | 'products' | 'inventory'
 
 type NavEntry = {
   label: string
@@ -39,7 +39,7 @@ type NavEntry = {
 const workspaceNav: NavEntry[] = [
   { label: 'داشبورد', icon: LayoutDashboard, to: '/', page: 'dashboard' },
   { label: 'محصولات', icon: Package, to: '/products', page: 'products' },
-  { label: 'موجودی و انبار', icon: Boxes, badge: 'به‌زودی' },
+  { label: 'موجودی و انبار', icon: Boxes, to: '/inventory', page: 'inventory' },
   { label: 'خرید و تأمین', icon: ShoppingCart, badge: 'به‌زودی' },
   { label: 'گزارش‌ها', icon: BarChart3, badge: 'به‌زودی' },
 ]
@@ -169,6 +169,7 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
     dashboard: 'پیشخوان',
     staff: 'کاربران و دسترسی‌ها',
     products: 'کاتالوگ محصولات',
+    inventory: 'موجودی و انبار',
   }
   const pageTitle = pageTitles[activePage]
 
@@ -222,7 +223,7 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
               <p className="text-xs font-bold text-slate-700">گام بعدی</p>
             </div>
             <p className="mt-2.5 text-xs leading-5 text-slate-500">
-              ثبت موجودی، تاریخ انقضا و هشدارهای کمبود در مرحله بعد اضافه می‌شود.
+              گزارش‌ها و خروجی اکسل در مرحله بعد به سامانه اضافه می‌شود.
             </p>
           </div>
           <p className="mt-3 text-center text-[10px] text-slate-400">

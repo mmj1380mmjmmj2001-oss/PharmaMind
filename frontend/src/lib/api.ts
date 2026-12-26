@@ -100,6 +100,91 @@ export type ProductListParams = {
   status?: ProductStatusFilter | 'all'
 }
 
+export type BatchFilter = 'in_stock' | 'expiring_soon' | 'expired' | 'all'
+
+export type ExpiryStatus = 'valid' | 'expiring_soon' | 'expired'
+
+export type StockMovementType = 'receipt' | 'count' | 'adjustment'
+
+export type InventoryBatch = {
+  id: string
+  product_id: string
+  product_name: string
+  product_generic_name: string | null
+  product_unit: string
+  product_is_archived: boolean
+  batch_number: string
+  expiry_date: string
+  quantity_on_hand: number
+  expiry_status: ExpiryStatus
+  days_until_expiry: number
+  created_at: string
+  updated_at: string
+}
+
+export type StockMovement = {
+  id: string
+  product_id: string
+  product_name: string
+  product_unit: string
+  batch_id: string
+  batch_number: string
+  expiry_date: string
+  movement_type: StockMovementType
+  quantity_delta: number
+  quantity_after: number
+  note: string | null
+  performed_by_name: string
+  performed_by_role: UserRole
+  created_at: string
+}
+
+export type InventoryOperation = {
+  batch: InventoryBatch
+  movement: StockMovement
+}
+
+export type InventorySummary = {
+  in_stock_batches: number
+  near_expiry_batches: number
+  expired_batches: number
+  inventory_value_irr: number
+  unpriced_batches: number
+  low_stock_products: number
+  near_expiry_days: number
+}
+
+export type InventoryBatchListParams = {
+  search?: string
+  status?: BatchFilter
+  product_id?: string
+}
+
+export type StockMovementListParams = {
+  product_id?: string
+  batch_id?: string
+  movement_type?: StockMovementType
+  limit?: number
+}
+
+export type ReceiveStockPayload = {
+  product_id: string
+  batch_number: string
+  expiry_date: string
+  quantity: number
+  note: string | null
+}
+
+export type CountBatchPayload = {
+  counted_quantity: number
+  note: string | null
+}
+
+export type AdjustBatchPayload = {
+  quantity_delta: number
+  note: string
+}
+
 export type RegisterPayload = {
   pharmacy_name: string
   license_number?: string | null
@@ -269,4 +354,71 @@ export function updateProduct(
   payload: ProductUpdatePayload,
 ): Promise<Product> {
   return request<Product>(`/products/${productId}`, { method: 'PATCH', body: payload })
+}
+
+export function listInventoryBatches(
+  params: InventoryBatchListParams = {},
+  signal?: AbortSignal,
+): Promise<InventoryBatch[]> {
+  const query = new URLSearchParams()
+  if (params.search?.trim()) {
+    query.set('search', params.search.trim())
+  }
+  if (params.status) {
+    query.set('status', params.status)
+  }
+  if (params.product_id) {
+    query.set('product_id', params.product_id)
+  }
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return request<InventoryBatch[]>(`/inventory/batches${suffix}`, { signal })
+}
+
+export function receiveStock(payload: ReceiveStockPayload): Promise<InventoryOperation> {
+  return request<InventoryOperation>('/inventory/receipts', { method: 'POST', body: payload })
+}
+
+export function countInventoryBatch(
+  batchId: string,
+  payload: CountBatchPayload,
+): Promise<InventoryOperation> {
+  return request<InventoryOperation>(`/inventory/batches/${batchId}/count`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function adjustInventoryBatch(
+  batchId: string,
+  payload: AdjustBatchPayload,
+): Promise<InventoryOperation> {
+  return request<InventoryOperation>(`/inventory/batches/${batchId}/adjustments`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function listStockMovements(
+  params: StockMovementListParams = {},
+  signal?: AbortSignal,
+): Promise<StockMovement[]> {
+  const query = new URLSearchParams()
+  if (params.product_id) {
+    query.set('product_id', params.product_id)
+  }
+  if (params.batch_id) {
+    query.set('batch_id', params.batch_id)
+  }
+  if (params.movement_type) {
+    query.set('movement_type', params.movement_type)
+  }
+  if (params.limit !== undefined) {
+    query.set('limit', String(params.limit))
+  }
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return request<StockMovement[]>(`/inventory/movements${suffix}`, { signal })
+}
+
+export function getInventorySummary(signal?: AbortSignal): Promise<InventorySummary> {
+  return request<InventorySummary>('/inventory/summary', { signal })
 }
