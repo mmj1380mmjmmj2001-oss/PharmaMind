@@ -15,6 +15,11 @@ stable MVP release:
   and `X-RateLimit-Reset`. Identifiers are hashed before storage, expired
   buckets are cleaned up, and every limit can be tuned or disabled through
   environment variables (for example `RATE_LIMIT_LOGIN_PER_IP`)
+- Frontend static hosting: set `FRONTEND_DIST_DIR` to the built
+  `frontend/dist` folder and FastAPI serves `index.html`, `/assets`, and SPA
+  deep-link fallbacks on the same origin as `/api/v1` (unknown `/api/...` paths
+  stay JSON `404`s). This lets one process host the whole application; leaving
+  it empty keeps the Vite development setup unchanged
 - Request hardening: `Content-Length` bodies above `MAX_REQUEST_BODY_BYTES`
   (default 4 MB) are rejected with `413`, responses include
   `Permissions-Policy: camera=(), microphone=(), geolocation=()`, and
@@ -27,10 +32,11 @@ stable MVP release:
   serving, health checks, smoke checks, release checklist, and rollback
 - Migration `0f7ac40346d1` adds the `rate_limit_buckets` table; both local
   databases are at head and `alembic check` reports no pending changes
-- Automated backend tests now total **92 passing tests**, including 10 M7
+- Automated backend tests now total **94 passing tests**, including 10 M7
   hardening tests for login/registration/feed limits, window reset, hashed
   buckets, disabled-mode diagnostics, request size caps, security headers,
-  production HSTS, and production origin validation
+  production HSTS, and production origin validation, plus 2 tests for optional
+  same-origin frontend static serving and SPA fallback
 - The dashboard roadmap marks all eight steps done, and the UI shows version
   `0.8.0` as the stable release
 
@@ -132,6 +138,7 @@ For a beginner-friendly explanation of the design, read
 │   │   ├── test_reports.py         Alerts, reports, Excel exports, import validation, roles, isolation
 │   │   ├── test_m6.py              Suppliers, loyalty, analysis, marketplace, integrations, isolation
 │   │   ├── test_hardening.py       Rate limits, request caps, headers, production config
+│   │   ├── test_static_frontend.py Same-origin frontend serving and SPA fallback
 │   │   ├── test_health.py          Health, readiness, security headers
 │   │   └── test_phone.py           Mobile normalization cases
 │   ├── .env.example                Template for local configuration
@@ -1058,6 +1065,11 @@ with `--proxy-headers` and a trusted `--forwarded-allow-ips` address so
   so an empty `ALLOWED_ORIGINS` is valid for same-origin deployments.
 - No pagination or streaming exports have been added yet; the existing row
   limits and small-to-medium dataset guidance still apply.
+- When `FRONTEND_DIST_DIR` points to the built `frontend/dist` folder, FastAPI
+  serves the SPA and hashed assets on the same origin as the API; unknown API
+  paths still return JSON `404` and `index.html` is served for client-side
+  routes such as `/intelligence`. Startup fails fast if the folder has no
+  `index.html`.
 
 ## Run the checks
 
@@ -1080,11 +1092,12 @@ npm run build
 
 **M7 verification results:**
 
-- Backend tests: **92 passed** (29 M1 tests + 9 M2 staff tests + 9 M3 product
+- Backend tests: **94 passed** (29 M1 tests + 9 M2 staff tests + 9 M3 product
   tests + 9 M4 inventory tests + 18 M5 alert/report/export/import tests + 8 M6
   suppliers, loyalty, analysis, marketplace, and integration tests + 10 M7
   hardening tests for rate limits, window reset, hashed buckets, disabled mode,
-  body caps, security headers, HSTS, and production origin validation)
+  body caps, security headers, HSTS, and production origin validation + 2
+  static frontend serving/SPA fallback tests)
 - Alembic: M7 migration `0f7ac40346d1` creates `rate_limit_buckets` (`key`
   primary key, `window_started_at`, `expires_at`, `request_count >= 1` check,
   and an `expires_at` index); both the development and isolated test databases
@@ -1112,7 +1125,8 @@ npm run build
 - The isolated test database was cleaned after verification; both databases are
   empty and at migration head `0f7ac40346d1`.
 
-The earlier M1–M6 tests remain in the same 92-test suite. The headless-browser
+The earlier M1–M6 tests remain in the same 94-test suite, and the 2 static
+frontend tests cover same-origin serving and SPA fallback. The headless-browser
 script used for the manual smoke is a temporary testing aid, not part of the
 application. The committed automated tests are the pytest suite and frontend
 lint/build.

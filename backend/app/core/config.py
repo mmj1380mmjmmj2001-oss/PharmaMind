@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     # https:// origins are accepted.
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # Optional built frontend directory (contains index.html and assets/). When
+    # set, the API also serves the SPA on the same origin, which avoids CORS and
+    # lets one process host the whole application in production.
+    frontend_dist_dir: Path | None = None
+
     # M7 abuse protection: fixed-window limits stored in PostgreSQL so every
     # worker process shares the same counters. Set RATE_LIMIT_ENABLED=false only
     # for local diagnostics or load tests, never in production.

@@ -939,12 +939,16 @@ not depend on an external font CDN.
   suppliers, customers, marketplace, intelligence, and integrations routers,
   maps `RateLimitExceeded` to `429` with `Retry-After` and rate-limit headers,
   applies origin checking, the `Content-Length` request body cap (`413`), and
-  security headers (including `Permissions-Policy` and production HSTS).
+  security headers (including `Permissions-Policy` and production HSTS). When
+  `FRONTEND_DIST_DIR` is set it also mounts `/assets` and serves the built SPA
+  with client-route fallback while keeping unknown `/api/...` paths as JSON
+  `404`s.
 - `app/core/config.py` — Pydantic settings loaded from environment and
   `backend/.env`: `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_ENV`, `APP_VERSION`,
-  session cookie settings, `ALLOWED_ORIGINS`, M7 `RATE_LIMIT_*` settings, and
-  `MAX_REQUEST_BODY_BYTES`. `validate_production_settings` rejects non-`https://`
-  allowed origins when `APP_ENV=production`.
+  session cookie settings, `ALLOWED_ORIGINS`, optional `FRONTEND_DIST_DIR`, M7
+  `RATE_LIMIT_*` settings, and `MAX_REQUEST_BODY_BYTES`.
+  `validate_production_settings` rejects non-`https://` allowed origins when
+  `APP_ENV=production`.
 - `app/core/database.py` — SQLAlchemy engine, `SessionLocal`, `Base`, `get_db`.
 - `app/core/inventory.py` — shared stock constant `MAX_STOCK_QUANTITY`
   (1,000,000) and `NEAR_EXPIRY_DAYS` (90).
@@ -1089,7 +1093,7 @@ not depend on an external font CDN.
 
 ## 9. Automated tests after M7
 
-The backend suite currently contains **92 passing tests**. The 29 M1 tests
+The backend suite currently contains **94 passing tests**. The 29 M1 tests
 cover health, phone normalization, registration, password hashing, login,
 session expiry/revocation, CSRF origin checks, cache headers, and production
 cookie flags. The 9 M2 staff tests cover staff role/tenant rules, immediate
@@ -1179,6 +1183,12 @@ The 10 M7 tests (`tests/test_hardening.py`) add:
   `APP_ENV=production`
 - `validate_production_settings` rejects insecure production origins and accepts
   HTTPS origins and development settings
+
+The 2 static frontend tests (`tests/test_static_frontend.py`) cover optional
+same-origin serving when `FRONTEND_DIST_DIR` is set: `/` and deep links return
+`index.html`, `/assets` and root files are served, `/api/v1/health` still
+reaches the API, unknown API paths return JSON `404`, path traversal outside the
+build folder is rejected, and a missing `index.html` fails startup.
 
 The frontend is checked with `npm run lint` and `npm run build` (TypeScript
 strict checking plus Vite production build).

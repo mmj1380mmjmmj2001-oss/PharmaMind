@@ -9,9 +9,11 @@ Useful references:
 - Project overview and API details: [`../README.md`](../README.md)
 - Architecture and security model: [`architecture.md`](architecture.md)
 
-> The application does not include a production web server for the React
-> bundle. Build the frontend with Vite and serve `frontend/dist` from the same
-> HTTPS origin as the API. This keeps cookies same-origin and avoids CORS setup.
+> The application does not bundle a separate production web server. Build the
+> frontend with Vite and either set `FRONTEND_DIST_DIR` so FastAPI serves
+> `frontend/dist` itself, or serve `frontend/dist` from the same HTTPS reverse
+> proxy that forwards `/api/` to FastAPI. The included Windows trial installer
+> uses `FRONTEND_DIST_DIR` with one local process.
 
 ## 1. Production checklist
 
@@ -53,6 +55,7 @@ real values. `.env.example` documents the same names with safe placeholders.
 | `SESSION_COOKIE_NAME` | `pm_session` (default) |
 | `SESSION_TTL_HOURS` | `168` (7 days) by default; allowed range `1..720` |
 | `ALLOWED_ORIGINS` | Empty for same-origin deployments, or comma-separated `https://` origins only |
+| `FRONTEND_DIST_DIR` | Optional absolute path to built `frontend/dist`; when set, FastAPI serves the app on the same origin (leave static hosting to the proxy if this is empty) |
 | `RATE_LIMIT_ENABLED` | `true` (never disable in production) |
 | `RATE_LIMIT_LOGIN_PER_IP` | `60` requests per window (default) |
 | `RATE_LIMIT_LOGIN_WINDOW_SECONDS` | `900` (15 minutes) |
@@ -183,10 +186,19 @@ npm run lint
 npm run build
 ```
 
-The output is in `frontend/dist/`. Serve it as static files and proxy `/api/` to
-`http://127.0.0.1:8000`. Because the app uses client-side routes such as
-`/intelligence`, `/marketplace`, and `/reports`, the web server must fall back
-to `index.html` for non-file paths.
+The output is in `frontend/dist/`. There are two same-origin options:
+
+- **FastAPI serves the build:** set `FRONTEND_DIST_DIR` to the absolute path of
+  `frontend/dist` and proxy all paths (including `/`) to
+  `http://127.0.0.1:8000`. FastAPI serves `index.html`, `/assets`, and SPA
+  deep-link fallbacks, while unknown `/api/...` paths still return JSON `404`.
+- **The proxy serves static files:** leave `FRONTEND_DIST_DIR` empty and serve
+  `frontend/dist` as static files while forwarding `/api/` to
+  `http://127.0.0.1:8000`.
+
+Because the app uses client-side routes such as `/intelligence`, `/marketplace`,
+and `/reports`, the web server (or FastAPI's fallback) must return
+`index.html` for non-file paths.
 
 ### Caddy example (automatic HTTPS)
 

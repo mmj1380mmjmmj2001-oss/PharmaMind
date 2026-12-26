@@ -2,9 +2,11 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from app.api.auth import router as auth_router
 from app.api.customers import router as customers_router
@@ -128,6 +130,40 @@ def create_app() -> FastAPI:
     application.include_router(marketplace_router, prefix=settings.api_v1_prefix)
     application.include_router(intelligence_router, prefix=settings.api_v1_prefix)
     application.include_router(integrations_router, prefix=settings.api_v1_prefix)
+
+    if settings.frontend_dist_dir is not None:
+        dist_dir = Path(settings.frontend_dist_dir).expanduser().resolve()
+        index_file = dist_dir / "index.html"
+        if not index_file.is_file():
+            raise RuntimeError(
+                "FRONTEND_DIST_DIR must point to a built frontend directory "
+                "containing index.html (run `npm run build` in frontend first)."
+            )
+
+        assets_dir = dist_dir / "assets"
+        if assets_dir.is_dir():
+            application.mount(
+                "/assets",
+                StaticFiles(directory=assets_dir),
+                name="frontend-assets",
+            )
+
+        @application.get("/{full_path:path}", include_in_schema=False)
+        async def serve_frontend(full_path: str) -> Response:
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="مسیر مورد نظر پیدا نشد.")
+            if full_path:
+                candidate = (dist_dir / full_path).resolve()
+                try:
+                    candidate.relative_to(dist_dir)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=404, detail="مسیر مورد نظر پیدا نشد."
+                    ) from exc
+                if candidate.is_file():
+                    return FileResponse(candidate)
+            return FileResponse(index_file)
+
     return application
 
 
