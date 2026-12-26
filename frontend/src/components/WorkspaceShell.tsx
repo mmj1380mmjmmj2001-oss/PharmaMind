@@ -7,7 +7,6 @@ import {
   LogOut,
   Package,
   Settings,
-  ShoppingCart,
   Sparkles,
   Store,
   Users,
@@ -25,7 +24,14 @@ import { roleLabels } from '../lib/labels'
 import BrandMark from './BrandMark'
 import FormAlert from './FormAlert'
 
-type ActivePage = 'dashboard' | 'staff' | 'products' | 'inventory' | 'reports'
+type ActivePage =
+  | 'dashboard'
+  | 'staff'
+  | 'products'
+  | 'inventory'
+  | 'reports'
+  | 'intelligence'
+  | 'marketplace'
 
 type NavEntry = {
   label: string
@@ -40,7 +46,8 @@ const workspaceNav: NavEntry[] = [
   { label: 'داشبورد', icon: LayoutDashboard, to: '/', page: 'dashboard' },
   { label: 'محصولات', icon: Package, to: '/products', page: 'products' },
   { label: 'موجودی و انبار', icon: Boxes, to: '/inventory', page: 'inventory' },
-  { label: 'خرید و تأمین', icon: ShoppingCart, badge: 'به‌زودی' },
+  { label: 'تحلیل هوشمند', icon: Sparkles, to: '/intelligence', page: 'intelligence' },
+  { label: 'بازارگاه', icon: Store, to: '/marketplace', page: 'marketplace' },
   { label: 'گزارش‌ها', icon: BarChart3, to: '/reports', page: 'reports' },
 ]
 
@@ -171,6 +178,8 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
     products: 'کاتالوگ محصولات',
     inventory: 'موجودی و انبار',
     reports: 'هشدارها و گزارش‌ها',
+    intelligence: 'تحلیل هوشمند و رشد',
+    marketplace: 'بازارگاه عمده‌فروشی',
   }
   const pageTitle = pageTitles[activePage]
 
@@ -224,7 +233,7 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
               <p className="text-xs font-bold text-slate-700">گام بعدی</p>
             </div>
             <p className="mt-2.5 text-xs leading-5 text-slate-500">
-              تحلیل هوشمند موجودی و مدیریت تأمین‌کنندگان در مرحله بعد به سامانه اضافه می‌شود.
+              گام بعدی: مقاوم‌سازی امنیتی، آزمون‌های پایانی و آماده‌سازی انتشار نسخه پایدار.
             </p>
           </div>
           <p className="mt-3 text-center text-[10px] text-slate-400">

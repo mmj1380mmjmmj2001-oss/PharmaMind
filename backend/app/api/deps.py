@@ -3,12 +3,13 @@
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.models import UserRole
+from app.models import IntegrationApiKey, UserRole
+from app.services import integration_service
 from app.services.auth_service import AuthContext, resolve_session
 
 
@@ -64,3 +65,23 @@ InventoryAuth = ProductViewerAuth
 ReportAuth = Annotated[
     AuthContext, Depends(require_roles(UserRole.OWNER, UserRole.MANAGER))
 ]
+
+
+def get_integration_auth(
+    authorization: Annotated[str | None, Header()] = None,
+    db: Session = Depends(get_db),
+) -> IntegrationApiKey:
+    """Resolve an external integration key from `Authorization: Bearer`."""
+
+    try:
+        return integration_service.authenticate_api_key(db, authorization)
+    except integration_service.InvalidApiKeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="کلید اتصال معتبر نیست یا لغو شده است.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+# External feeds authenticate with a revocable read-only Bearer API key.
+IntegrationAuth = Annotated[IntegrationApiKey, Depends(get_integration_auth)]

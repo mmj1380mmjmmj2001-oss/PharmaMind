@@ -3,59 +3,67 @@
 AI-powered pharmacy management and pharmaceutical intelligence platform, designed
 for pharmacies in Iran and built to support future international expansion.
 
-The current milestone is **M5 — Alerts, reports, and Excel export/import**
-(version `0.6.0`):
+The current milestone is **M6 — AI analytics and marketplace** (version
+`0.7.0`):
 
-- Actionable inventory alerts from real data: active products whose sellable
-  quantity (excluding expired batches) is below their reorder point, in-stock
-  batches already expired, and in-stock batches expiring today through 90 days
-  ahead in Tehran. Any signed-in pharmacy user (`owner`, `manager`, or
-  `employee`) can read them
-- Inventory reports for **owner** and **manager** (`ReportAuth`): valuation
-  grouped by product (total, sellable, expired, near-expiry quantities and IRR
-  value from purchase price), and a movement report with totals for a Tehran
-  calendar date range (default last 30 days including today; at most 366 days)
-- Real `.xlsx` exports via `openpyxl`: valuation, filtered batches (search,
-  expiry state, optional product), and movements for a date range. Workbooks
-  use RTL sheet views, Persian headers, Tahoma font, Jalali dates, toman
-  prices, `#,##0` numeric formatting, summary sheets for valuation/movements,
-  and fixed ASCII filenames. User-entered strings are written as plain text,
-  never as formulas
-- Downloadable Persian product import template and a validated product import
-  endpoint for owner/manager. Only `.xlsx` files up to 2 MiB with at most 500
-  product rows are accepted. Headers must match the 11-column template (in any
-  column order, ignoring extra spaces, Arabic/Persian yeh/kaf variants, and
-  ZWNJ differences). All rows are validated before anything is written; one
-  transaction imports every product or none. Errors are Persian and include
-  row numbers, with at most 20 error messages plus a truncation notice.
-  Barcodes repeated in the file or already in the pharmacy are rejected, unit
-  defaults to `عدد`, prices are entered in toman and stored as IRR (×10), and
-  blank rows are skipped
-- Import hardening: `defusedxml` is installed and used by `openpyxl` when
-  available, and uploaded ZIP archives are rejected before XML parsing when
-  they contain more than 500 entries or more than 20 MiB of uncompressed data
-- Responsive, Persian-first RTL reports page at `/reports`: alerts for all
-  staff; valuation, movements, exports, template, and import for owner/manager;
-  employees see only alerts plus an access note. Jalali date selectors, client
-  validation, loading/error/empty states, and no fabricated data
-- Cross-pharmacy isolation on every alert, report, export, and import; RBAC is
-  enforced server-side, and signed-out requests receive `401`
-- Automated backend tests cover alert math and ordering, valuation/movement
-  reports, Tehran date boundaries, Excel exports and formula safety, template
-  round-trip, import validation/atomicity/size and archive limits, roles, CSRF
-  origin checks, and two-pharmacy isolation
+- Deterministic, permission-checked inventory analysis at `/intelligence`
+  (`ReportAuth`: owner/manager; `GET /api/v1/intelligence/inventory-analysis`
+  with `window_days` from 7 to 180, default 30): reorder recommendations
+  (shortage versus recorded stock reductions in the window), expiry risks,
+  dead stock, data-quality gaps, and 4–5 rule-based Persian insights.
+  `analysis_mode` is always `"deterministic"`; no external LLM is called, no
+  stock/price/medicine facts are invented, and responses carry a clear
+  non-medical disclaimer
+- Pharmacy-owned supplier directory at `/intelligence` → «تأمین‌کنندگان»:
+  name, contact, phone, email, address, and notes with search, active/archived
+  filters, edit, archive, and restore. Every signed-in staff member can view
+  suppliers; only owner/manager can add, edit, archive, or restore. Duplicate
+  names within a pharmacy return `409`
+- Customer loyalty club at `/intelligence` → «باشگاه مشتریان»: canonical
+  Iranian mobile numbers, notes, archive/restore, and an append-only points
+  ledger (`earn`, `redeem`, `adjustment`) with a mandatory reason, actor name
+  and role, and resulting balance. Balances stay between `0` and `10,000,000`;
+  archived customers cannot transact; duplicate mobiles within a pharmacy
+  return `409`. All signed-in staff can manage customers (`InventoryAuth`)
+- Pharmacy-to-pharmacy B2B marketplace at `/marketplace`: browse active surplus
+  listings (all staff), and manage own listings and purchase inquiries
+  (owner/manager). Listings show the seller pharmacy name, explicitly label
+  prices as seller-reported and unverified (`price_source: "seller_reported"`),
+  and carry `price_recorded_at`, which changes only when the price itself is
+  edited. Inquiries let a seller accept/decline or a buyer withdraw; there is
+  no payment, escrow, delivery, or automatic stock/loyalty side effect
+- Owner-only external integration keys at `/intelligence` → «اتصال‌های بیرونی»:
+  one-time `pmk_…` secrets (only a SHA-256 hash and 12-character prefix are
+  stored), read-only scopes `alerts:read` and `analysis:read`, immediate
+  revocation, and at most 10 active keys per pharmacy. Bearer-authenticated
+  feeds `/api/v1/integrations/feed/alerts` and
+  `/api/v1/integrations/feed/inventory-analysis` return only the key's
+  pharmacy data; invalid, revoked, or missing keys return `401` with
+  `WWW-Authenticate: Bearer`. Rate limiting is not implemented yet
+- Role-aware, RTL Persian pages: owner sees 4 `/intelligence` tabs (analysis,
+  suppliers, customers, integrations), manager sees 3 (no integrations), and
+  employee sees 2 (read-only suppliers, manageable customers). On
+  `/marketplace`, owner/manager see 3 tabs (browse, mine, inquiries) while
+  employee sees browse only. The backend enforces the same permissions and
+  cross-pharmacy isolation on every endpoint
+- Migration `f61989758ae9` adds six tables for suppliers, loyalty customers and
+  ledger, marketplace listings and inquiries, and integration API keys. It is
+  applied on both local databases (`alembic check` reports no pending changes)
+- Automated backend tests now total **82 passing tests**, including 8 M6 tests
+  for suppliers, loyalty accounting, analysis math and windows, marketplace
+  listings and inquiries, integration keys and feeds, roles, and two-pharmacy
+  isolation
 
-M5 builds on **M4** (inventory batches, expiry tracking, receiving, counts,
-adjustments, and append-only movement history), **M3** (product catalog), **M2**
-(staff accounts, roles, and cross-pharmacy isolation), **M1** (pharmacy
-registration, Argon2id passwords, server-side `HttpOnly` cookie sessions,
-protected login/logout), and the **M0 foundation** (FastAPI, PostgreSQL,
-SQLAlchemy, Alembic, React + TypeScript + Vite, Tailwind CSS, Vazirmatn).
+M6 builds on **M5** (alerts, reports, Excel export/import), **M4** (inventory
+batches, expiry tracking, receiving, counts, adjustments, and append-only
+movement history), **M3** (product catalog), **M2** (staff accounts, roles, and
+cross-pharmacy isolation), **M1** (pharmacy registration, Argon2id passwords,
+server-side `HttpOnly` cookie sessions, protected login/logout), and the **M0
+foundation** (FastAPI, PostgreSQL, SQLAlchemy, Alembic, React + TypeScript +
+Vite, Tailwind CSS, Vazirmatn).
 
-M5 adds no database schema change or migration. The current migration remains
-`6551c1b995d7_create_inventory_batches_and_stock_.py` from M4; both local
-databases are at that head. No real patient data is used, and there is no fake
-sample data in the interface.
+No real patient data is used, and there is no fake sample data in the interface.
+All analysis numbers come from the signed-in pharmacy's real records.
 
 For a beginner-friendly explanation of the design, read
 [`docs/architecture.md`](docs/architecture.md).
@@ -72,11 +80,17 @@ For a beginner-friendly explanation of the design, read
 │   │   │   ├── products.py         Catalog list/search, create, edit, archive
 │   │   │   ├── inventory.py        Stock batches, receiving, counts, adjustments, history, summary, alerts
 │   │   │   ├── reports.py          Valuation/movement reports, Excel exports, template, product import
-│   │   │   ├── deps.py             Current-user dependency and role checks (including ReportAuth)
+│   │   │   ├── suppliers.py        Pharmacy supplier directory endpoints
+│   │   │   ├── customers.py        Loyalty customers and points ledger endpoints
+│   │   │   ├── intelligence.py     Deterministic inventory analysis endpoint
+│   │   │   ├── marketplace.py      B2B listings and purchase inquiry endpoints
+│   │   │   ├── integrations.py     Owner API keys and read-only Bearer feeds
+│   │   │   ├── deps.py             Session auth, role checks, and IntegrationAuth
 │   │   │   └── health.py           Health and database readiness
 │   │   ├── core/
 │   │   │   ├── config.py           Settings from environment and .env
 │   │   │   ├── database.py         SQLAlchemy engine and session factory
+│   │   │   ├── growth.py           M6 limits: loyalty points, marketplace, analysis, keys
 │   │   │   ├── inventory.py        Stock quantity limit and near-expiry window
 │   │   │   ├── jalali.py           Pure-Python Jalali date formatting helpers
 │   │   │   ├── phone.py            Iranian mobile normalization
@@ -88,26 +102,41 @@ For a beginner-friendly explanation of the design, read
 │   │   │   ├── user.py
 │   │   │   ├── user_session.py
 │   │   │   ├── product.py
-│   │   │   └── inventory.py        InventoryBatch and StockMovement tables
+│   │   │   ├── inventory.py        InventoryBatch and StockMovement tables
+│   │   │   ├── supplier.py         Supplier table
+│   │   │   ├── customer.py         Customer and LoyaltyTransaction tables
+│   │   │   ├── marketplace.py      MarketplaceListing and MarketplaceInquiry tables
+│   │   │   └── integration.py      IntegrationApiKey table
 │   │   ├── schemas/
 │   │   │   ├── auth.py             Auth request/response shapes
 │   │   │   ├── staff.py            Staff create/update request shapes
 │   │   │   ├── products.py         Product create/update/output shapes
 │   │   │   ├── inventory.py        Inventory request/response shapes
-│   │   │   └── reports.py          Alert, report, and import result shapes
+│   │   │   ├── reports.py          Alert, report, and import result shapes
+│   │   │   ├── suppliers.py        Supplier request/response shapes
+│   │   │   ├── customers.py        Customer and loyalty ledger shapes
+│   │   │   ├── intelligence.py     Deterministic analysis response shapes
+│   │   │   ├── marketplace.py      Listing and inquiry request/response shapes
+│   │   │   └── integrations.py     API key create/list shapes
 │   │   ├── services/
 │   │   │   ├── auth_service.py     Authentication business rules
 │   │   │   ├── staff_service.py    Staff rules and tenant isolation
 │   │   │   ├── product_service.py  Catalog rules, search, and tenant isolation
 │   │   │   ├── inventory_service.py  Inventory rules, expiry status, summary math
 │   │   │   ├── report_service.py   Alerts, valuation, movements, validated import
-│   │   │   └── excel_service.py    RTL Persian Excel workbooks and template
+│   │   │   ├── excel_service.py    RTL Persian Excel workbooks and template
+│   │   │   ├── supplier_service.py  Supplier CRUD, search, archive, isolation
+│   │   │   ├── customer_service.py  Loyalty customers and append-only points ledger
+│   │   │   ├── intelligence_service.py  Deterministic inventory analysis
+│   │   │   ├── marketplace_service.py  Listings, inquiries, and visibility rules
+│   │   │   └── integration_service.py  Hashed API keys and Bearer authentication
 │   │   └── main.py                 App entry point and security headers
 │   ├── alembic/
 │   │   └── versions/
 │   │       ├── de3aba9328f2_create_pharmacies_users_and_sessions.py
 │   │       ├── 2788b5811f34_create_products.py
-│   │       └── 6551c1b995d7_create_inventory_batches_and_stock_.py
+│   │       ├── 6551c1b995d7_create_inventory_batches_and_stock_.py
+│   │       └── f61989758ae9_add_m6_suppliers_customers_loyalty_.py
 │   ├── tests/
 │   │   ├── conftest.py             Test database safeguards and fixtures
 │   │   ├── test_auth.py            Registration, login, sessions, CSRF
@@ -115,6 +144,7 @@ For a beginner-friendly explanation of the design, read
 │   │   ├── test_products.py        Catalog CRUD, search, isolation, roles
 │   │   ├── test_inventory.py       Batches, expiry, counts, adjustments, summary, roles, isolation
 │   │   ├── test_reports.py         Alerts, reports, Excel exports, import validation, roles, isolation
+│   │   ├── test_m6.py              Suppliers, loyalty, analysis, marketplace, integrations, isolation
 │   │   ├── test_health.py          Health, readiness, security headers
 │   │   └── test_phone.py           Mobile normalization cases
 │   ├── .env.example                Template for local configuration
@@ -127,9 +157,9 @@ For a beginner-friendly explanation of the design, read
 │       │   ├── AuthProvider.tsx    Loads and updates the signed-in user
 │       │   ├── RouteGuards.tsx     Protected and public-only routes
 │       │   └── useAuth.ts          Auth hook
-│       ├── components/             Workspace shell, auth layout, fields, alerts
+│       ├── components/             Workspace shell, state blocks, reusable form pieces
 │       ├── lib/
-│       │   ├── api.ts              Typed API client, uploads and file downloads
+│       │   ├── api.ts              Typed API client, uploads, downloads, M6 clients
 │       │   ├── app-info.ts         Shared application version
 │       │   ├── format.ts           Digits, Jalali conversion, toman/IRR, signed quantities
 │       │   ├── labels.ts           Persian role labels
@@ -141,7 +171,9 @@ For a beginner-friendly explanation of the design, read
 │       │   ├── StaffPage.tsx       Owner-only staff management page
 │       │   ├── ProductsPage.tsx    Role-aware product catalog and search
 │       │   ├── InventoryPage.tsx   Batches, receiving, counts, adjustments, history
-│       │   └── ReportsPage.tsx     Alerts, reports, Excel exports, template, product import
+│       │   ├── ReportsPage.tsx     Alerts, reports, Excel exports, template, product import
+│       │   ├── IntelligencePage.tsx  Analysis, suppliers, loyalty customers, integrations
+│       │   └── MarketplacePage.tsx   B2B browse, own listings, purchase inquiries
 │       ├── App.tsx                 Routes
 │       ├── main.tsx                Providers and entry point
 │       └── index.css               Tailwind CSS and RTL base styles
@@ -162,12 +194,12 @@ For a beginner-friendly explanation of the design, read
 | PostgreSQL | 16.16 | Store application data |
 | `uv` | 0.14.0 | Manage the Python version and packages |
 
-Key packages added in M1 (reused by M2–M5):
+Key packages added in M1 (reused by M2–M6):
 
 - Backend: `argon2-cffi` 25.1.0
 - Frontend: `react-router-dom` 7.18.8
 
-M2 and M3 add no new packages. M4 adds `tzdata` 2026.6 to the backend so
+M2, M3, and M6 add no new packages. M4 adds `tzdata` 2026.6 to the backend so
 `ZoneInfo("Asia/Tehran")` works reliably on Windows and minimal deployments; it
 adds no new frontend packages. M5 adds these backend packages and no new
 frontend packages:
@@ -245,10 +277,10 @@ From `frontend`:
 npm install
 ```
 
-### Updating an existing earlier checkout to M5
+### Updating an existing earlier checkout to M6
 
 The current machine has already done this. On another computer that previously
-had M0, M1, M2, M3, or M4, run from the project root:
+had M0, M1, M2, M3, M4, or M5, run from the project root:
 
 ```powershell
 cd backend
@@ -258,10 +290,10 @@ cd ..\frontend
 npm install
 ```
 
-M5 adds `openpyxl`, `python-multipart`, and `defusedxml` to the backend, so
-installing `requirements.txt` makes the report and import endpoints available.
-M5 has no schema migration; the database remains at M4 revision
-`6551c1b995d7`, which the development database has already applied.
+M6 adds no new packages, so installing `requirements.txt` mainly keeps the M5
+report/import dependencies available. M6 adds the schema migration
+`f61989758ae9`, which creates the M6 tables; `alembic upgrade head` applies it
+and replaces the previous M4 head `6551c1b995d7`.
 
 ## Run the application in development
 
@@ -376,6 +408,49 @@ through Vite's development proxy to the backend.
     Excel are limited to owners and managers. Direct report/export/import API
     calls as an employee return `403`. Neither manager nor employee sees the
     staff management link, and visiting `/staff` sends them back to `/`.
+
+### Try the M6 analytics, loyalty, marketplace, and integration features
+
+1. Open **«تحلیل هوشمند»** (`/intelligence`). Owners and managers start on
+   **«تحلیل هوشمند موجودی»**: choose a window from 7 to 180 days (default 30)
+   and review the real summary cards, reorder recommendations, expiry risks,
+   dead stock, data-quality gaps, rule-based Persian insights, and the
+   non-medical disclaimer. An empty pharmacy shows zeros and real empty states;
+   nothing is fabricated.
+2. Open **«تأمین‌کنندگان»** to add a supplier with a name and optional contact,
+   phone, email, address, and notes. Owners and managers can search, filter by
+   active/archived, edit, archive, and restore. Employees can view the list and
+   see a read-only note instead of add/edit/archive controls.
+3. Open **«باشگاه مشتریان»** to register a customer with a full name and Iranian
+   mobile number. Select a customer to record **«افزودن امتیاز»**,
+   **«استفاده از امتیاز»**, or **«اصلاح امتیاز»** with a mandatory note; the
+   point balance and newest-first history update together. Archived customers
+   cannot receive points changes until restored.
+4. Only the owner sees **«اتصال‌های بیرونی»**: create a named integration key,
+   copy the `pmk_…` secret shown once, and use it as `Authorization: Bearer`
+   against the read-only alert and analysis feeds. The list shows only the key
+   prefix and metadata, not the secret again; revoking a key blocks it
+   immediately. At most 10 active keys are allowed per pharmacy.
+5. Open **«بازارگاه»** (`/marketplace`) to browse active surplus listings from
+   other pharmacies. Every price is visibly labelled as seller-reported and
+   unverified, with its recording time. Owners and managers also see
+   **«آگهی‌های من»** to publish, edit, close, and reopen their own listings;
+   editing only the title or description preserves the previous price time,
+   while editing the price updates it.
+6. For another pharmacy's listing, owners and managers can send a purchase
+   inquiry with quantity and message. The seller accepts or declines from
+   **«درخواست‌های خرید»** → **«دریافت‌شده»**, and the buyer can withdraw from
+   **«ارسالی»**. This is coordination only: no payment, escrow, delivery, or
+   automatic stock or loyalty change happens.
+7. A manager sees 3 `/intelligence` tabs (analysis, suppliers, customers) and 3
+   `/marketplace` tabs; employees see 2 `/intelligence` tabs (suppliers
+   read-only, customers manageable) and `/marketplace` browse only without the
+   tab strip or action buttons. Direct integration, listing-management, or
+   inquiry calls outside a role's permission return `403`; signed-out calls
+   return `401`.
+8. Each pharmacy only sees and changes its own suppliers, customers, loyalty
+   ledger, listings, inquiries, keys, and analysis facts. Another pharmacy's
+   record IDs return `404` where an owned record is addressed directly.
 
 There are no pre-seeded accounts. Create your own local account through the
 registration page. Dashboard and inventory numbers are calculated from the
@@ -697,6 +772,223 @@ Important behavior:
   uploads, carry `Cache-Control: no-store`. M5 adds no database tables or
   migration.
 
+## AI analytics, suppliers, loyalty, marketplace, and integrations API (M6)
+
+All M6 endpoints are under `/api/v1`. Pharmacy endpoints derive `pharmacy_id`
+from the signed-in session; integration feeds derive it from the API key's
+pharmacy. Safe responses never include `pharmacy_id`, key hashes, or internal
+actor IDs, use UTC timestamps, and carry `Cache-Control: no-store`.
+State-changing session requests keep the same origin check as earlier modules.
+Missing or invalid sessions return `401`; role failures return `403` with
+`شما به این بخش دسترسی ندارید.`.
+
+### Suppliers
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/suppliers?search&status=active\|archived\|all` | `InventoryAuth` (all staff) | List, search, or filter suppliers |
+| `POST` | `/suppliers` | `ProductEditorAuth` (owner/manager) | Add a supplier (`201`) |
+| `PATCH` | `/suppliers/{supplier_id}` | `ProductEditorAuth` | Partially edit, archive, or restore |
+
+- `name` is required (2–150 characters after trimming). Optional fields are
+  `contact_name` (100), `phone` (30 input; 7–15 digits with optional leading
+  `+`, spaces/dashes/parentheses removed and Persian/Latin digits normalized),
+  `email` (254, standard address shape), `address` (300), and `notes` (500).
+  Blank optional text becomes `null`.
+- New suppliers start active in the session's pharmacy. Supplier names are
+  unique per pharmacy across active and archived rows; a duplicate returns `409`
+  `این نام تأمین‌کننده قبلاً در این داروخانه ثبت شده است.` (and a database
+  `IntegrityError` race returns the same `409`).
+- `GET /suppliers` defaults to `status=active`; `search` (up to 100 characters)
+  performs escaped, case-insensitive matching across name, contact, phone,
+  email, address, and notes with Persian/Latin digit variants. Results are
+  sorted by name, then ID. There is no pagination yet.
+- `PATCH` is partial and requires at least one recognized field. Optional text
+  may be cleared with `null` or blank; `name` and `is_archived` reject `null`;
+  archive/restore uses `is_archived: true|false`. An empty or unknown-only body
+  returns `422`. Unknown or cross-pharmacy IDs return `404`
+  `تأمین‌کننده مورد نظر پیدا نشد.`. There is no delete route.
+
+### Loyalty customers and points ledger
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/customers?search&status=active\|archived\|all` | `InventoryAuth` (all staff) | List, search, or filter customers |
+| `POST` | `/customers` | `InventoryAuth` | Enroll a customer with `0` points (`201`) |
+| `PATCH` | `/customers/{customer_id}` | `InventoryAuth` | Partially edit, archive, or restore |
+| `GET` | `/customers/{customer_id}/transactions?limit=1..200` | `InventoryAuth` | Newest-first points ledger (default 50) |
+| `POST` | `/customers/{customer_id}/transactions` | `InventoryAuth` | Append an earn/redeem/adjustment (`201`) |
+
+- `full_name` is required (2–150 characters) and `mobile_number` uses the same
+  Iranian mobile normalization as login, stored canonically as `09xxxxxxxxx`.
+  `notes` is optional (500). Mobiles are unique per pharmacy across active and
+  archived customers; duplicates return `409`
+  `این شماره موبایل قبلاً برای مشتری دیگری در این داروخانه ثبت شده است.`.
+- `GET /customers` defaults to active, supports the same bounded escaped search
+  over name, mobile, and notes (up to 100 characters), and sorts by full name
+  then ID. New customers start active with `loyalty_points: 0`. `PATCH` is
+  partial; `full_name`, `mobile_number`, and `is_archived` reject `null`;
+  `notes` can be cleared; empty/unknown-only bodies return `422`. Unknown or
+  cross-pharmacy IDs return `404` `مشتری مورد نظر پیدا نشد.`. There is no
+  delete route.
+- Points transactions are append-only (no edit or delete routes). The body has
+  `transaction_type` (`earn`, `redeem`, or `adjustment`), `points_delta`, and a
+  mandatory `note` (2–300 characters after trimming). `earn` requires a
+  positive delta, `redeem` a negative delta, and `adjustment` a non-zero delta;
+  each delta must be within ±10,000,000. The resulting balance must stay between
+  `0` and `10,000,000`; otherwise the API returns `409`
+  `امتیاز مشتری برای این مقدار کاهش کافی نیست.` or
+  `سقف امتیاز باشگاه مشتریان ۱۰٬۰۰۰٬۰۰۰ امتیاز است.`.
+- Each points change locks the customer row, writes one `loyalty_transactions`
+  row (pharmacy, customer, actor, type, signed delta, `points_after`, note, UTC
+  time), and updates the customer balance in the same transaction. Responses
+  include the updated customer and ledger entry; ledger entries expose the
+  actor's name and role, never internal IDs. Archived customers reject new
+  points changes with `409` `امکان ثبت امتیاز برای مشتری بایگانی‌شده وجود ندارد.`.
+  There is no link to prescriptions, sales, or patient records.
+
+### Deterministic inventory analysis
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/intelligence/inventory-analysis?window_days=7..180` | `ReportAuth` (owner/manager) | Guardrailed inventory analysis |
+| `GET` | `/integrations/feed/inventory-analysis?window_days=7..180` | `IntegrationAuth` (Bearer key) | Same analysis for the key's pharmacy |
+
+`window_days` is an integer from `7` to `180` (default `30`); values outside
+that range or non-integers return `422`. Employees and other non-analysis roles
+receive `403` on the session endpoint, and signed-out callers receive `401`.
+
+The response is deterministic and computed only from the pharmacy's own rows:
+
+- `generated_for_date` (Tehran today), `window_days`, `near_expiry_days` (`90`),
+  and `analysis_mode: "deterministic"`.
+- `summary`: active/archived products, in-stock batches, low-stock products,
+  expired and near-expiry batches, inventory value in IRR (including expired
+  in-stock batches, priced rows only), expired and near-expiry values,
+  unpriced products, and dead-stock product count/value.
+- `reorder_recommendations`: active products whose sellable quantity (non-expired
+  stock) is below `reorder_point`. Each row carries `sellable_quantity`,
+  `reorder_point`, `shortage = reorder_point - sellable_quantity`,
+  `recent_reduction_quantity` (sum of negative stock movements in the Tehran
+  window — recorded count/adjustment reductions, not sales), and
+  `recommended_order_quantity = min(1,000,000, max(shortage, recent_reduction))`.
+  Rows sort by largest shortage, then name and ID.
+- `expiry_risks`: in-stock batches already expired (before Tehran today) or
+  expiring today through 90 days ahead, with Jalali-friendly ISO dates, day
+  counts, quantity, and stock value when a purchase price exists.
+- `dead_stock`: active products with sellable stock but no recorded stock
+  reduction in the selected window (priced values sorted highest first; unpriced
+  rows after priced rows).
+- `data_quality`: counts of active products missing purchase price, selling
+  price, or barcode.
+- `insights`: 4–5 deterministic Persian sentences summarizing these facts, and
+  `disclaimer`: a clear non-medical notice. No external LLM or network service is
+  called, and no stock, price, or medicine facts are invented. The analysis is
+  not patient diagnosis, prescribing, or treatment advice.
+
+### B2B marketplace
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/marketplace/listings?search` | `InventoryAuth` (all staff) | Browse active listings from all pharmacies |
+| `GET` | `/marketplace/listings/mine?status=all\|active\|closed` | `ReportAuth` (owner/manager) | Own listings |
+| `POST` | `/marketplace/listings` | `ReportAuth` | Publish a surplus listing (`201`) |
+| `PATCH` | `/marketplace/listings/{listing_id}` | `ReportAuth` | Edit, close, or reopen an own listing |
+| `GET` | `/marketplace/inquiries?scope=received\|sent` | `ReportAuth` | Received or sent inquiries |
+| `POST` | `/marketplace/listings/{listing_id}/inquiries` | `ReportAuth` | Send a purchase inquiry (`201`) |
+| `PATCH` | `/marketplace/inquiries/{inquiry_id}` | `ReportAuth` | Accept, decline, or withdraw a pending inquiry |
+
+**Listings**
+
+- Create fields: `title` (2–200), optional `generic_name` (200), `category`
+  (100), `description` (500), `quantity` (`1..1,000,000`), `unit` (1–30,
+  default `عدد`), `unit_price_irr` (`0..10^15`; the UI enters toman and converts
+  ×10), and optional ISO `expiry_date` not before today in Tehran (otherwise
+  `422` `تاریخ انقضای آگهی نمی‌تواند پیش از امروز باشد.`). New listings start
+  `active` and are attributed to the session's pharmacy and creator.
+- Public listing output exposes the seller's pharmacy name, `is_own`,
+  `price_source: "seller_reported"`, `price_recorded_at`, status, quantity,
+  price, expiry, and timestamps. It never exposes `pharmacy_id`, internal actor
+  IDs, or seller user identities. Prices are explicitly unverified
+  seller-reported data, not verified market prices.
+- `GET /marketplace/listings` returns only active listings from every pharmacy,
+  newest first (`created_at desc, id desc`). Optional `search` (up to 100
+  characters) does escaped case-insensitive matching over title, generic name,
+  category, description, and seller pharmacy name, accepting Persian/Latin
+  digits. Pagination is not implemented yet.
+- `GET /marketplace/listings/mine` and management always filter by the session's
+  pharmacy. `PATCH` requires at least one recognized field; `title`, `quantity`,
+  `unit`, `unit_price_irr`, and `status` reject `null`; optional text can be
+  cleared; empty/unknown-only bodies return `422`; `status` is `active` or
+  `closed`; past `expiry_date` returns `422`. Unknown or other-pharmacy listing
+  IDs return `404` `آگهی مورد نظر پیدا نشد.`. There is no delete route.
+- `price_recorded_at` starts at creation time and is refreshed only when
+  `unit_price_irr` is explicitly present in the `PATCH` payload. Title,
+  description, quantity, expiry, or status-only edits preserve the previous
+  price timestamp. (The web interface sends only changed fields, so a title-only
+  save does not touch the price timestamp.)
+
+**Inquiries**
+
+- `POST /marketplace/listings/{listing_id}/inquiries` takes `quantity`
+  (`1..1,000,000`) and `message` (5–500 characters after trimming). The listing
+  must exist and be active, belong to another pharmacy, and have enough stated
+  quantity; a pharmacy can have only one pending inquiry per listing. Errors:
+  own listing `409` `امکان ثبت درخواست برای آگهی داروخانه خودتان وجود ندارد.`;
+  closed listing `409` `این آگهی بسته شده است.`; quantity above the listing
+  `422` `تعداد درخواستی بیشتر از مقدار اعلام‌شده در آگهی است.`; duplicate pending
+  `409` `شما یک درخواست در انتظار بررسی برای این آگهی دارید.`; missing listing
+  `404` `آگهی مورد نظر پیدا نشد.`.
+- Statuses are `pending`, `accepted`, `declined`, and `withdrawn`. A seller
+  (pharmacy owning the listing) may accept or decline a pending inquiry, but
+  accepting while the listing is closed returns `409` `این آگهی بسته شده است.`.
+  A buyer may withdraw its own pending inquiry. Other role/status combinations
+  return `409` `تغییر وضعیت درخواست برای این نقش مجاز نیست.`; changing an
+  already resolved inquiry returns `409` `این درخواست قبلاً بررسی یا بسته شده
+  است.`; an unknown inquiry or one not involving the caller's pharmacy returns
+  `404` `درخواست مورد نظر پیدا نشد.`.
+- `GET /marketplace/inquiries?scope=received` (default) lists inquiries for the
+  session pharmacy's listings; `scope=sent` lists inquiries it sent. Both are
+  newest first and expose the listing, seller/buyer pharmacy names, requester
+  name, direction, and safe timestamps.
+- Marketplace actions have no payment, escrow, delivery, stock, or loyalty side
+  effects. Listings and inquiries are never deleted; stock and payment
+  coordination remain outside the platform.
+
+### Owner integration API keys and external feeds
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/integrations/api-keys` | `OwnerAuth` | List all keys (including revoked), newest first |
+| `POST` | `/integrations/api-keys` | `OwnerAuth` | Create a key and return its secret **once** (`201`) |
+| `POST` | `/integrations/api-keys/{key_id}/revoke` | `OwnerAuth` | Revoke immediately (idempotent) |
+| `GET` | `/integrations/feed/alerts` | `IntegrationAuth` | Read-only alerts feed for the key's pharmacy |
+| `GET` | `/integrations/feed/inventory-analysis` | `IntegrationAuth` | Read-only deterministic analysis feed |
+
+- Key creation accepts `name` (2–100 characters after trimming) and ignores
+  extra fields. The generated token is `pmk_` followed by a 256-bit random
+  URL-safe secret. The plaintext `api_key` appears only in the creation
+  response; the database stores only its SHA-256 hex digest and a 12-character
+  display prefix. Duplicate names are allowed; keys are distinguished by ID.
+- Key list/create/revoke metadata includes `id`, `name`, `key_prefix`, scopes
+  (`["alerts:read", "analysis:read"]`), `is_active`, creator name, `last_used_at`,
+  `revoked_at`, and `created_at`; it never includes the plaintext secret or
+  stored hash. Secrets are never logged or included in list responses.
+- A pharmacy can have at most **10 active keys**; creating an 11th returns `409`
+  `حداکثر ۱۰ کلید فعال برای هر داروخانه مجاز است.`. Revoking sets `revoked_at`
+  once and frees a slot; revoking an already-revoked key returns its metadata
+  without error. Unknown or cross-pharmacy key IDs return `404`
+  `کلید اتصال مورد نظر پیدا نشد.`.
+- Feed routes require `Authorization: Bearer <pmk_…>`. A missing header, wrong
+  scheme, malformed token, unknown key, or revoked key returns `401`
+  `کلید اتصال معتبر نیست یا لغو شده است.` with `WWW-Authenticate: Bearer`.
+  Successful use updates `last_used_at`. Feeds return only the key's pharmacy
+  data: `/feed/alerts` returns the same shape as `GET /inventory/alerts`, and
+  `/feed/inventory-analysis` returns the same deterministic analysis with the
+  same `window_days` validation. Keys grant read-only access only; there are no
+  write feeds. Key management is owner-only (manager/employee `403`, signed-out
+  `401`), and rate limiting is not implemented yet (planned for hardening).
+
 ## Run the checks
 
 Backend tests (run from `backend`):
@@ -716,66 +1008,69 @@ npm run lint
 npm run build
 ```
 
-**M5 verification results:**
+**M6 verification results:**
 
-- Backend tests: **74 passed** (29 M1 tests + 9 M2 staff tests + 9 M3 product
-  tests + 9 M4 inventory tests + 18 M5 alert/report/export/import tests)
-- Alembic: M5 adds no migration; both databases remain at head
-  `6551c1b995d7`, `alembic check` reports no pending operations, and a
-  downgrade → upgrade round-trip on the isolated test database succeeded
+- Backend tests: **82 passed** (29 M1 tests + 9 M2 staff tests + 9 M3 product
+  tests + 9 M4 inventory tests + 18 M5 alert/report/export/import tests + 8 M6
+  suppliers, loyalty, analysis, marketplace, and integration tests)
+- Alembic: M6 migration `f61989758ae9` creates `suppliers`, `customers`,
+  `loyalty_transactions`, `marketplace_listings`, `marketplace_inquiries`, and
+  `integration_api_keys`; both databases are at head `f61989758ae9`,
+  `alembic check` reports no pending operations, and a downgrade → upgrade
+  round-trip on the isolated test database succeeded
 - Frontend lint: **clean**
 - Frontend production build: **succeeded**
-- Browser flow verified end to end against an isolated test database:
-  - Signed-out `/reports` redirects to `/login`; alert, report, export, and
-    template endpoints return `401` without a session
-  - Owner registration shows dashboard version `0.6.0`, the M5 roadmap step as
-    done, M6 as next, and live `گزارش‌ها` links in the sidebar and dashboard
-  - Empty `/reports` alerts show zero metrics and real empty states
-  - After receiving stock, counts, adjustments, and expiring two batches:
-    alerts show the one low-stock product and its shortage, two expired
-    batches, and two near-expiry batches with Jalali expiry dates and day
-    counts; valuation cards, rows, and totals match real quantities and toman
-    values, including unpriced products
-  - Movement report defaults to the last 30 Tehran days, displays summary
-    totals and newest-first rows, rejects a start-after-end range and a range
-    over 366 days on the client while keeping the previous report, resets to
-    30 days, and applies a single-day range
-  - Valuation, filtered batches (search plus `expired` status), movements, and
-    product template downloads all completed with the expected fixed
-    filenames; inspecting the workbooks confirmed RTL sheets, Persian headers,
-    Jalali dates, toman prices, numeric cells, summary/guide sheets, and only
-    the pharmacy's own data
-  - Import rejected no file, a `.csv` extension, a workbook with invalid rows
-    (Persian row-numbered errors, nothing created), wrong template headers, and
-    a duplicate existing barcode; a valid two-row workbook imported both
-    products with Persian/Latin digit normalization and toman ×10 prices, reset
-    the form, and refreshed alerts (the imported low-stock product appeared)
-  - Manager saw and used all four tabs, including valuation, movements, and
-    Excel controls. Employee saw only the alerts tab, the access note, and real
-    alert data; direct report/export/template API calls returned `403` with the
-    Persian access message
-  - A second pharmacy saw only its own product in alerts, valuation, movements,
-    and exported workbook bytes; no first-pharmacy product or batch names
-    leaked
-- Role and security checks: automated tests verify owner/manager access to all
-  report endpoints, employee access to alerts only, `403` for employees and
-  other pharmacy roles on reports/exports/imports, `401` when signed out,
-  cross-origin state-change rejection, and two-pharmacy isolation across
-  alerts, reports, workbook contents, and imports
-- Layout audited at desktop 1440 px and mobile 390 px / 320 px across all four
-  tabs and the owner, manager, and employee roles: RTL direction, no
-  horizontal page overflow, no form controls overflowing the viewport, and no
-  JavaScript exceptions
-- Import hardening checks in tests and browser flow verify wrong extension,
-  empty, oversized, corrupt, non-workbook, template-mismatched, over-500-row,
-  duplicate-in-file, duplicate-in-pharmacy, archive-entry-limit, and
-  uncompressed-size-limit rejection, formula-safe string cells, field
-  boundaries, and the 20-error truncation notice
+- Browser flow verified end to end against an isolated test database with a
+  headless Chromium script (31 layout audits at 1440 px and 390 px across
+  owner, manager, and employee):
+  - Signed-out `/intelligence` and `/marketplace` redirect to `/login`, and
+    protected M6 API endpoints return `401` without a session
+  - Owner registration shows dashboard version `0.7.0`, the M6 roadmap step as
+    done, hardening/release as next, and live **«تحلیل هوشمند»** and
+    **«بازارگاه»** links
+  - Empty `/intelligence` analysis shows zeros and real empty states. After
+    seeding products, batches, movements, and expiry cases, the analysis cards,
+    reorder recommendations, expiry risks, dead stock, data-quality counts,
+    and five Persian insights match the deterministic API; the 30/90/180/7-day
+    windows reload real data, and an out-of-range window is rejected while
+    keeping previous data
+  - Suppliers support create, edit, archive/restore, search, and status
+    filtering with Persian notice text. Customers support canonical mobile
+    display, enroll, edit, archive/restore, earn/redeem/positive and negative
+    adjustment entries, newest-first ledger with actor role, over-redemption
+    and balance-cap rejection, and archived-customer blocking
+  - Integration keys show the `pmk_…` secret once, list only prefix metadata,
+    mark last-used time, serve both feeds, return `401` with
+    `WWW-Authenticate: Bearer` after revocation, and enforce the 10-active-key
+    limit (`409` on the 11th); revoking frees a slot and duplicate names are
+    allowed. Secret plaintext never appeared in logs or summaries
+  - Owner marketplace published a listing with toman→IRR conversion, kept
+    `price_recorded_at` unchanged on a title-only edit and refreshed it on a
+    price edit, closed and reopened the listing, and removed it from the active
+    feed while closed. A second pharmacy browsed, filtered, sent inquiries,
+    received/declined/accepted them, and withdrew sent inquiries; all inquiry
+    API error cases (`404`/`409`/`422`) and cross-pharmacy isolation (`404` on
+    owned records) matched the backend rules
+  - Manager saw 3 `/intelligence` tabs (no integrations), received `403` on
+    integration keys, created a supplier, and used all 3 marketplace tabs.
+    Employee saw 2 `/intelligence` tabs (read-only suppliers, manageable
+    customers), created a customer and earned points, and saw `/marketplace`
+    browse only with no tab strip or management/inquiry buttons; direct
+    forbidden API calls returned `403`
+  - Layout audits at 1440 px and 390 px found RTL direction, no horizontal
+    page overflow, no overflowing controls, zero JavaScript exceptions, and
+    zero unexpected console errors. Screenshots were reviewed for all key M6
+    pages
+- Role and security checks: automated tests and browser flow verify owner /
+  manager / employee access splits, signed-out `401`, cross-origin state-change
+  rejection, canonical mobile normalization, point balance rules, API key
+  hashing/one-time reveal/revocation/limit, feed isolation, and two-pharmacy
+  isolation for suppliers, customers, ledgers, listings, inquiries, keys, and
+  analysis reports
 
-The M1 authentication, M2 staff, M3 product, and M4 inventory tests remain in
-the same 74-test suite. The browser verification used the isolated test
-database, which was cleaned afterwards; the development database remains empty
-at the current migration.
+The M1–M5 tests remain in the same 82-test suite. The browser verification used
+the isolated test database, which was cleaned afterwards; the development
+database remains empty at the current migration.
 
 The headless-browser script used for the manual verification is a temporary
 testing aid, not part of the application. The committed automated tests are the
@@ -793,10 +1088,14 @@ pytest suite and frontend lint/build.
 - Browser JavaScript never receives the session token: it lives in an
   `HttpOnly` cookie. The app does not store authentication tokens in
   `localStorage` or `sessionStorage`.
+- Integration API key secrets are shown once in the owner's response and kept
+  only in React memory for that view. The database stores only a SHA-256 hash
+  and a short display prefix; keys are never written to logs, summaries, or
+  documentation.
 
 ## Migrations
 
-Three migrations exist under `backend/alembic/versions/`:
+Four migrations exist under `backend/alembic/versions/`:
 
 - `de3aba9328f2_create_pharmacies_users_and_sessions.py` — M1 tables
   `pharmacies`, `users`, and `user_sessions`
@@ -808,9 +1107,15 @@ Three migrations exist under `backend/alembic/versions/`:
   check, pharmacy/product and pharmacy/expiry indexes) and append-only
   `stock_movements` table (type/delta/resulting-quantity checks, foreign keys,
   and query indexes)
+- `f61989758ae9_add_m6_suppliers_customers_loyalty_.py` — M6 tables
+  `suppliers` (unique pharmacy+name, archive index), `customers` and
+  `loyalty_transactions` (pharmacy+mobile uniqueness, points range checks,
+  earn/redeem/adjustment sign checks, indexes), `marketplace_listings` and
+  `marketplace_inquiries` (quantity/price range checks, status enums, indexes),
+  and `integration_api_keys` (unique SHA-256 `key_hash`, pharmacy index)
 
-M2 and M5 did not change the schema. M4's migration has been applied, and both
-databases are at revision `6551c1b995d7` (head).
+M2 and M5 did not change the schema. Both databases are at revision
+`f61989758ae9` (head).
 
 Whenever database models are added or changed in later milestones, create and
 apply a migration from `backend`:
@@ -842,10 +1147,14 @@ Review every generated migration before applying it.
   and near-expiry alerts; valuation and movement reports; RTL Persian Excel
   workbooks; product import template and validated all-or-nothing product
   import; role-aware `/reports` page.
-- **M6 — AI analytics and marketplace (next):** AI-powered inventory analysis,
-  supplier management, the B2B marketplace, customer loyalty, and authorized
-  external integrations.
-- **Hardening and release:** security review, broader tests, deployment
-  documentation, and pagination/performance work for larger data sets.
+- **M6 — AI analytics and marketplace (done):** deterministic inventory
+  analysis with Persian insights and guardrails; supplier directory; customer
+  loyalty club with append-only points ledger; pharmacy-to-pharmacy B2B
+  marketplace with explicitly unverified seller-reported prices and purchase
+  inquiries; owner-managed hashed integration API keys and read-only feeds;
+  role-aware `/intelligence` and `/marketplace` pages.
+- **Hardening and release (next):** security review, broader tests, deployment
+  documentation, rate limiting, and pagination/performance work for larger data
+  sets.
 
 These future phases are intentionally outside the current MVP.

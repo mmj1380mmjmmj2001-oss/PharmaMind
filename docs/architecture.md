@@ -1,10 +1,11 @@
 # PharmaMind AI — Architecture
 
 This document explains how the system is organized and why, using plain
-language. It describes what exists after **M5** (the product catalog, inventory
-batches and movement history, actionable alerts, inventory reports, RTL Persian
-Excel exports, and validated product import) and the guardrails later
-milestones must follow.
+language. It describes what exists after **M6** (the product catalog, inventory
+batches and movement history, alerts and reports, RTL Persian Excel
+export/import, deterministic inventory analysis, supplier directory, customer
+loyalty ledger, B2B marketplace, and revocable read-only integration keys) and
+the guardrails future milestones must follow.
 
 ## 1. The big picture
 
@@ -23,7 +24,7 @@ milestones must follow.
 │                                                              │
 │  api/       receive requests, validate input, set cookies     │
 │  services/  business rules, hashing, sessions, tenant rules   │
-│             reports, Excel workbooks, validated import        │
+│             reports, Excel, deterministic analysis, growth    │
 │  models/    SQLAlchemy table definitions                      │
 │  schemas/   Pydantic request/response shapes                  │
 │  core/      settings, database engine, phone, Jalali, limits  │
@@ -34,7 +35,11 @@ milestones must follow.
 │ PostgreSQL                                                    │
 │  pharmacies ──< users ──< user_sessions                       │
 │      ├──< products ──< inventory_batches ──< stock_movements  │
-│      └──< stock_movements (pharmacy-scoped ledger)            │
+│      ├──< stock_movements (pharmacy-scoped ledger)            │
+│      ├──< suppliers                                           │
+│      ├──< customers ──< loyalty_transactions                  │
+│      ├──< marketplace_listings ──< marketplace_inquiries      │
+│      └──< integration_api_keys                                │
 │  pharmamind       development data                            │
 │  pharmamind_test  automated tests only                        │
 └─────────────────────────────────────────────────────────────┘
@@ -66,8 +71,12 @@ Rules for current and future milestones:
 1. `pharmacy_id` comes from the authenticated session, never from a request
    body or query parameter for normal pharmacy users.
 2. Every read and write is filtered by the session's `pharmacy_id`.
-3. Accessing another pharmacy's record returns `404 Not Found`, so attackers
-   cannot discover whether the record exists.
+3. Accessing another pharmacy's owned record returns `404 Not Found`, so
+   attackers cannot discover whether the record exists. The only intentional
+   cross-pharmacy read is the marketplace's active-listing browse feed, which
+   exposes only listing details and the seller pharmacy's name; management and
+   inquiries stay scoped to the involved pharmacies. A role check may return
+   `403` before any record lookup.
 4. Tenant-owned tables use indexed `pharmacy_id` columns and composite database
    constraints where practical.
 5. Cross-pharmacy isolation tests using two pharmacies are required as soon as
@@ -77,12 +86,12 @@ Rules for current and future milestones:
 
 The `users.role` column reserves the full role list:
 
-| Role | Scope | Status after M5 |
+| Role | Scope | Status after M6 |
 |---|---|---|
 | `super_admin` | Internal platform operator; `pharmacy_id` must be `NULL` | Enum reserved; secure operator provisioning not built yet |
-| `owner` | Full access to their pharmacy | Created automatically by public registration; manages staff, catalog, inventory, reports, exports, and imports |
-| `manager` | Day-to-day products, stock, imports, reports | Created by the owner through staff management; can add/edit/archive products, perform inventory operations, and use all reports, Excel exports, template, and product import (finer module permissions to be added later) |
-| `employee` | Search, view stock, permitted stock operations, inventory alerts | Created by the owner through staff management; views products read-only, can view inventory, receive stock, count batches, adjust stock, and read `/inventory/alerts`; reports, exports, and imports return `403` (future module permissions to be added) |
+| `owner` | Full access to their pharmacy | Created automatically by public registration; manages staff, catalog, inventory, reports, exports/imports, integrations, suppliers, customers, and marketplace listings/inquiries |
+| `manager` | Day-to-day products, stock, reports, and growth tools | Created by the owner through staff management; can manage catalog, inventory, reports/exports/imports, suppliers, customers, marketplace listings, and inquiries, and view inventory analysis; cannot manage staff or integration keys (finer module permissions to be added later) |
+| `employee` | Search, view stock, permitted stock operations, alerts, front-line customers | Created by the owner through staff management; views products read-only, performs inventory operations, reads alerts, views suppliers read-only, manages loyalty customers, and browses marketplace listings; analysis, reports, exports/imports, staff, integration keys, listings, and inquiries return `403` (future module permissions to be added) |
 | `company_representative` | Future marketplace role | Reserved for a later phase |
 | `distributor` | Future marketplace role | Reserved for a later phase |
 
@@ -94,8 +103,12 @@ any client-supplied `role` or `is_active`; it always creates an `owner` with
 Permissions are enforced on the backend. Hiding a button is never considered
 security. FastAPI dependencies in `app/api/deps.py` provide `CurrentAuth`,
 `require_roles(...)`, `OwnerAuth` (M2), `ProductViewerAuth` /
-`ProductEditorAuth` (M3), `InventoryAuth` (M4), and `ReportAuth` (M5, owner or
-manager).
+`ProductEditorAuth` (M3), `InventoryAuth` (M4), `ReportAuth` (M5, owner or
+manager), and `IntegrationAuth` (M6, Bearer read-only integration key).
+M6 owner-only key management uses `OwnerAuth`; supplier writes reuse
+`ProductEditorAuth`; customer/loyalty endpoints use `InventoryAuth`; inventory
+analysis uses `ReportAuth`; marketplace browsing uses `InventoryAuth`; and
+listing/inquiry management uses `ReportAuth`.
 
 ### Staff accounts and owner-only management (implemented in M2)
 
@@ -325,6 +338,130 @@ the same validation rules as the M3 catalog.
   always belong to the session's pharmacy and start active; request data cannot
   set `pharmacy_id` or `is_archived`.
 
+### Suppliers and loyalty customers (implemented in M6)
+
+M6 adds the first two growth modules. Both are pharmacy-owned: every query
+filters by the session's `pharmacy_id`, response shapes omit `pharmacy_id` and
+internal IDs, and records are archived rather than deleted.
+
+- **Suppliers** (`suppliers`): name, optional contact name, compact phone,
+  email, address, and notes. Names are unique per pharmacy across active and
+  archived rows (database `UNIQUE (pharmacy_id, name)` plus a friendly `409`).
+  Every signed-in staff role can list/search suppliers
+  (`GET /api/v1/suppliers`, `InventoryAuth`), while adding, editing, archiving,
+  and restoring require owner/manager (`ProductEditorAuth`). `PATCH` is partial
+  and cannot delete. Search escapes `%`/`_`, matches all text fields, and
+  supports Persian/Latin digits.
+- **Customers** (`customers`): full name, canonical Iranian mobile number,
+  optional notes, `loyalty_points` (0–10,000,000), and archive flag. Mobiles are
+  unique per pharmacy across active and archived customers. All signed-in staff
+  can view and manage customers (`InventoryAuth`). No patient, prescription, or
+  visit data is stored.
+- **Loyalty ledger** (`loyalty_transactions`): append-only rows with pharmacy,
+  customer, acting user, type (`earn`, `redeem`, `adjustment`), signed delta,
+  resulting `points_after`, mandatory note (2–300 characters), and UTC time.
+  Database checks enforce sign rules (`earn > 0`, `redeem < 0`,
+  `adjustment ≠ 0`) and bounds. A points request locks the customer row, checks
+  archived status and the 0–10,000,000 balance bounds, writes one ledger row,
+  and updates the customer balance in one transaction. There are no edit/delete
+  routes for ledger entries; the ledger is the auditable record of every point
+  change and never touches stock or sales data.
+
+### Deterministic inventory analysis (implemented in M6)
+
+`GET /api/v1/intelligence/inventory-analysis` is available to owner/manager
+(`ReportAuth`) with `window_days` from 7 to 180 (default 30); employees and
+signed-out callers get `403`/`401`. The same calculation powers the Bearer feed
+`GET /api/v1/integrations/feed/inventory-analysis`.
+
+The analysis is deliberately rule-based, not an LLM feature. `app/services/
+intelligence_service.py` reads only the session pharmacy's products, in-stock
+batches, and stock movements inside the Tehran day window, then returns:
+
+- `analysis_mode: "deterministic"` and `generated_for_date` (Tehran today).
+- `summary`: active/archived products, in-stock batches, low-stock products,
+  expired/near-expiry batch counts, inventory/expired/near-expiry values (IRR,
+  priced rows only), unpriced products, and dead-stock count/value.
+- `reorder_recommendations`: for each active product whose non-expired sellable
+  quantity is below `reorder_point`, `shortage = reorder_point - sellable`,
+  `recent_reduction_quantity` = sum of negative stock movements in the window
+  (recorded counts/adjustments, not sales), and
+  `recommended_order_quantity = min(1,000,000, max(shortage, recent_reduction))`.
+- `expiry_risks`: expired batches and batches expiring today through 90 days
+  ahead, with day counts and values when a purchase price exists.
+- `dead_stock`: active products with sellable stock and no recorded reduction
+  in the window.
+- `data_quality`: active products missing purchase price, selling price, or
+  barcode.
+- `insights`: 4–5 deterministic Persian sentences built only from the numbers
+  above, plus a non-medical `disclaimer`.
+
+No external model or network service is called, no stock/price/medicine facts
+are invented, and the response cannot read another pharmacy's rows. The output
+is explanatory decision support, not patient diagnosis, prescribing, or
+treatment advice. The API's `Cache-Control: no-store` header is applied by the
+shared middleware.
+
+### B2B marketplace (implemented in M6)
+
+The marketplace lets pharmacies advertise surplus stock to each other. It is
+intentionally cross-pharmacy for **active listing browse** only; all mutations,
+own-listing lists, and inquiries remain scoped to the pharmacy or pharmacies
+involved.
+
+- **Listings** (`marketplace_listings`): title, optional generic name,
+  category, description, quantity (1–1,000,000), unit, `unit_price_irr` in IRR,
+  optional expiry date, status (`active`/`closed`), seller pharmacy, creator,
+  `price_recorded_at`, and timestamps. Prices are seller-reported and
+  unverified: the output carries `price_source: "seller_reported"`, the seller
+  pharmacy name, and the price timestamp; UI labels must keep that distinction.
+- **Price timestamp behavior:** `price_recorded_at` starts at creation and is
+  refreshed only when a `PATCH` payload explicitly contains `unit_price_irr`.
+  Title, description, status, quantity, unit, or expiry edits preserve it. The
+  frontend builds a diff payload so unchanged prices are not resent.
+- **Visibility and search:** `GET /marketplace/listings` is open to all staff
+  (`InventoryAuth`) and returns only `active` listings from all pharmacies,
+  newest first, with bounded escaped search over listing text and seller name
+  and Persian/Latin digit variants. `GET /marketplace/listings/mine` and
+  create/edit/close/reopen are owner/manager (`ReportAuth`) and filter by the
+  session pharmacy. There is no delete route; unknown or other-pharmacy IDs
+  return `404`.
+- **Inquiries** (`marketplace_inquiries`): a buyer pharmacy sends quantity and
+  a message (5–500 characters) for another pharmacy's active listing. Rules:
+  no own-listing inquiries, no closed listings, quantity cannot exceed the
+  listed quantity, and only one pending inquiry per buyer pharmacy/listing.
+  Statuses are `pending`, `accepted`, `declined`, and `withdrawn`; the seller
+  accepts/declines pending inquiries (acceptance is blocked if the listing is
+  closed), the buyer withdraws its own pending inquiry, and resolved inquiries
+  cannot change again. `GET /marketplace/inquiries?scope=received|sent` returns
+  only one side's inquiries. Wrong transitions return `409`, over-quantity
+  `422`, and unknown/not-involved inquiries `404`.
+- **No transaction side effects:** the marketplace stores listings and
+  inquiries only. There is no payment, escrow, delivery, stock adjustment, or
+  loyalty change, and listings/inquiries are never deleted. Coordination and
+  verification of goods, licences, and payment happen between pharmacies
+  outside the platform.
+
+### Integration API keys and external feeds (implemented in M6)
+
+Owners can issue read-only keys for external systems via
+`/api/v1/integrations/api-keys` (`OwnerAuth`; managers/employees `403`,
+signed-out `401`). A key is `pmk_` plus a 256-bit random URL-safe secret. Only
+its SHA-256 hash and first 12 characters (for display) are stored; the plaintext
+appears once in the creation response and is never returned again or logged.
+Keys carry scopes `alerts:read` and `analysis:read`, allow at most 10 active keys
+per pharmacy (`409` on the 11th), and revocation is immediate and idempotent.
+Unknown/cross-pharmacy key IDs return `404`. Duplicate names are allowed.
+
+`IntegrationAuth` in `app/api/deps.py` resolves `Authorization: Bearer pmk_…`:
+missing, malformed, unknown, or revoked keys return `401`
+`کلید اتصال معتبر نیست یا لغو شده است.` with `WWW-Authenticate: Bearer`.
+`GET /api/v1/integrations/feed/alerts` reuses the M5 alert calculation and
+`GET /api/v1/integrations/feed/inventory-analysis` reuses the M6 deterministic
+analysis, both scoped to the key's pharmacy; successful calls update
+`last_used_at`. Keys have no write access and no rate limiting yet (planned for
+hardening).
+
 ## 4. Authentication and sessions (implemented in M1)
 
 ### Tables
@@ -444,6 +581,10 @@ exists.
   converted from IRR to whole toman, and imported toman prices are validated
   and multiplied by 10 before storage. Numeric cells use thousands separators
   for reading, but stored values remain whole integers.
+- Marketplace prices use `unit_price_irr` (whole IRR, 0–10¹⁵) and the interface
+  accepts/display toman ×10. They are always presented as seller-reported and
+  unverified alongside `price_recorded_at`; the platform does not claim they
+  are official market prices.
 - Conversions and Persian number formatting live in helper modules under
   `frontend/src/lib/`, not scattered through components. Backend formatting for
   workbooks lives in `app/core/jalali.py` and `app/services/excel_service.py`.
@@ -465,19 +606,27 @@ exists.
   converted to UTC half-open intervals before querying `created_at`. When dates
   are omitted, the movement report uses the last 30 days (today minus 29 days
   through today); the maximum supported range is 366 days.
+- Inventory analysis uses a Tehran calendar window of 7–180 days (default 30),
+  with the same Tehran-day-to-UTC conversion for recorded stock reductions;
+  expiry comparisons use Tehran today and the 90-day near-expiry boundary.
 - Input digits may be Persian or English; forms normalize them before sending
   or let the backend normalize them. Imported Excel prices and reorder points
   accept Persian/Latin digits and numeric cells, and exported dates/numbers are
   formatted with Persian digits.
 
-### Product, inventory, and report data (M3–M5)
+### Product, inventory, report, and growth data (M3–M6)
 
 ```text
 pharmacies ──< users
      │
      ├──< user_sessions
      │
-     └──< products ──< inventory_batches ──< stock_movements
+     ├──< products ──< inventory_batches ──< stock_movements
+     │
+     ├──< suppliers
+     ├──< customers ──< loyalty_transactions
+     ├──< marketplace_listings ──< marketplace_inquiries
+     └──< integration_api_keys
 ```
 
 - `products` (implemented in M3): `id`, `pharmacy_id`, name, optional generic
@@ -502,10 +651,10 @@ pharmacies ──< users
   never silent edits. "Deleting" a product with history archives it, preserving
   reports, stock batches, and movement records; there is no product, batch, or
   movement delete endpoint.
-- Suppliers are not yet full records; the MVP keeps optional notes on stock
-  movements until purchasing and supplier modules exist. The dashboard shows
-  real catalog and inventory statistics from these tables, with `—` only while
-  data is loading or unavailable.
+- Suppliers are now full pharmacy-owned records (M6), not just movement notes.
+  Purchasing orders, supplier invoicing, and demand forecasting remain future
+  work. The dashboard shows real catalog and inventory statistics from these
+  tables, with `—` only while data is loading or unavailable.
 - M5 adds no new tables or migration. Alerts, valuation, movement reports, and
   workbook exports are computed directly from `products`,
   `inventory_batches`, and `stock_movements` filtered by the session's
@@ -515,24 +664,49 @@ pharmacies ──< users
   archive data, 500 archive entries, 500 product rows, 20 displayed errors,
   toman price ceiling `100,000,000,000,000`, reorder point ceiling `1,000,000`,
   366-day maximum report range, and 30-day default range.
+- M6 adds six pharmacy-scoped tables:
+  - `suppliers`: unique `(pharmacy_id, name)`, nullable contact details,
+    `is_archived`, timestamps, and a pharmacy/archive index.
+  - `customers`: canonical mobile with unique `(pharmacy_id, mobile_number)`,
+    `loyalty_points` constrained to 0–10,000,000, `is_archived`, timestamps,
+    and a pharmacy/archive index.
+  - `loyalty_transactions`: append-only ledger rows linked to pharmacy/customer/
+    actor with type/delta check constraints, `points_after` bounds, mandatory
+    note, UTC time, and pharmacy/customer/time indexes.
+  - `marketplace_listings`: seller pharmacy, creator, listing details,
+    `unit_price_irr` and `quantity` range checks, status (`active`/`closed`),
+    `price_recorded_at`, timestamps, and status/seller indexes.
+  - `marketplace_inquiries`: listing, buyer pharmacy, creator, quantity range
+    check, message, status (`pending`/`accepted`/`declined`/`withdrawn`),
+    timestamps, and buyer/listing status indexes.
+  - `integration_api_keys`: pharmacy, creator, name, unique `key_hash`, display
+    `key_prefix`, nullable `last_used_at`/`revoked_at`, timestamps, and
+    pharmacy index. No plaintext key is stored.
+  `app/core/growth.py` centralizes M6 limits: loyalty cap/delta `10,000,000`,
+  marketplace price ceiling `10^15` and quantity `1,000,000`, analysis window
+  `7–180` days (default `30`), key prefix/length, key scopes, and 10 active keys
+  per pharmacy.
 
-## 6. AI guardrails (future phases)
+## 6. AI guardrails (implemented in M6 analysis; rules for future models)
 
-The AI assistant and forecasting modules are not part of the MVP. When they are
-added:
+M6's inventory analysis is the first implemented analytics feature and follows
+the guardrails directly: it is deterministic, uses permission-checked queries,
+returns structured facts plus rule-based Persian sentences, and calls no
+external LLM. When language-model or forecasting features are added later:
 
 1. Analytics are calculated with deterministic, permission-checked database
-   queries first (for example: low-stock items, 60-day expiry list, reorder
+   queries first (for example: low-stock items, 90-day expiry list, reorder
    quantity).
 2. The language model receives only those structured, authorized facts and
    turns them into a clear Persian answer with the numbers and time range used.
 3. The model never receives unrestricted database access and never invents
    medicine facts, prices, or stock levels.
 4. Price records always carry their source and update timestamp. Unofficial
-   channels are never treated as verified pricing data.
+   channels are never treated as verified pricing data; marketplace prices are
+   explicitly `seller_reported` and unverified.
 5. The assistant refuses patient diagnosis, prescribing, or treatment advice.
 
-## 7. Frontend structure after M5
+## 7. Frontend structure after M6
 
 - `src/main.tsx` — wraps the app in `BrowserRouter` and `AuthProvider`.
 - `src/App.tsx` — routes:
@@ -547,6 +721,15 @@ added:
     open it. All staff see alerts; owner/manager also see valuation, movements,
     and Excel export/import tabs, while employees see only alerts and an access
     note. The backend enforces the same split.
+  - `/intelligence` is protected by `RequireAuth`; owner sees four tabs
+    (analysis, suppliers, customers, integrations), manager sees three (no
+    integrations), and employee sees two (suppliers read-only, customers
+    manageable). The page adapts to the role while the backend enforces the
+    same split.
+  - `/marketplace` is protected by `RequireAuth`; owner/manager see three tabs
+    (browse active listings, own listings, purchase inquiries), while employee
+    sees browse only with a read-only note and no tab strip. The backend
+    enforces the same split.
   - `/staff` is nested under both `RequireAuth` and `RequireOwner`; signed-out
     visitors go to `/login`, and non-owners are redirected to `/`.
   - unknown paths redirect to `/`.
@@ -562,11 +745,12 @@ added:
   the first invalid field.
 - `src/components/WorkspaceShell.tsx` — shared signed-in layout: RTL desktop
   sidebar, top bar, mobile navigation, account summary, server-revoking logout,
-  and role-aware navigation. «محصولات», «موجودی و انبار», and «گزارش‌ها» are
-  live for every signed-in user; staff management appears only for owners;
-  purchasing and settings remain marked as coming soon, and the sidebar footer
-  names the next milestone. Hiding links is convenience only; the API enforces
-  permissions.
+  and role-aware navigation. «محصولات», «موجودی و انبار», «تحلیل هوشمند»,
+  «بازارگاه», and «گزارش‌ها» are live for every signed-in user; the pages adapt
+  their tabs/actions to the role, staff management appears only for owners, and
+  settings remains marked as coming soon. The sidebar footer names hardening and
+  release as the next milestone. Hiding links is convenience only; the API
+  enforces permissions.
 - `src/pages/DashboardPage.tsx` — protected workspace dashboard:
   - Real account details from the authenticated session
   - Live health/readiness status with retry
@@ -574,10 +758,11 @@ added:
     (inventory value in toman, low-stock active products, and near-expiry
     batches within 90 days), loaded together with `Promise.allSettled`; each
     card shows `—` only while loading or when its request fails
-  - Role-aware catalog and inventory call-to-action buttons, a reports button
-    for every signed-in staff role, plus owner staff-management call-to-action
-  - Updated milestone roadmap (M5 done, M6 AI analytics/marketplace next) and
-    version `0.6.0` from the shared app info module
+  - Role-aware catalog and inventory call-to-action buttons, reports,
+    intelligence, and marketplace links for every signed-in staff role, plus
+    owner staff-management call-to-action
+  - Updated milestone roadmap (M6 done, hardening/release next) and version
+    `0.7.0` from the shared app info module
 - `src/pages/StaffPage.tsx` — owner-only staff management:
   - Real summary counts for users, managers, employees, and inactive accounts
   - Form to create a manager or employee with inline validation, confirm
@@ -640,6 +825,43 @@ added:
     alerts/reports after import
   - Loading, retry, and error states; no fabricated stats; RTL layout audited
     from 1440 px down to 320 px
+- `src/pages/IntelligencePage.tsx` — role-aware growth workspace at
+  `/intelligence`:
+  - Analysis tab (owner/manager): summary metric cards, window selector
+    (7–180 days), reorder recommendation table, expiry-risk list with Jalali
+    dates, dead-stock list, data-quality counts, Persian insights, and
+    non-medical disclaimer; loading/error/empty states and no fabricated data
+  - Suppliers tab: search, active/archived/all filter, refresh, add/edit form
+    (name, contact, phone, email, address, notes), archive/restore with
+    confirmation, notices and errors; employees see the list with a read-only
+    note and no write controls
+  - Customers tab (all staff): search, active/archived/all filter, enroll/edit
+    form with canonical mobile display, archive/restore, customer selection,
+    points form (earn/redeem/adjustment with signed input and mandatory note),
+    and newest-first ledger with actor name/role and Jalali timestamps
+  - Integrations tab (owner only): create named key, one-time secret display
+    with copy/manual-fallback and warning, key metadata list (prefix, scopes,
+    status, creator, last-used/revoked times), refresh, and two-step revoke
+    confirmation
+  - Tabs and actions adapt to role (owner 4, manager 3, employee 2) while the
+    backend enforces the same permissions
+- `src/pages/MarketplacePage.tsx` — role-aware B2B marketplace at
+  `/marketplace`:
+  - Browse tab (all staff): search, refresh, listing cards with seller
+    pharmacy name, quantity, toman price, expiry, explicit
+    «اعلامی فروشنده · تأییدنشده» label and price timestamp; own listings show
+    a management hint instead of an inquiry form
+  - Inquiry form on other pharmacies' listings (owner/manager) with quantity
+    and message validation, plus seller/buyer notice text explaining that
+    coordination happens outside the platform
+  - Own listings tab (owner/manager): publish form, active/closed/all filter,
+    edit with diff-only payload (so non-price edits preserve
+    `price_recorded_at`), close/reopen, and status notices
+  - Purchase inquiries tab (owner/manager): received/sent scope switch,
+    status badges, seller accept/decline and buyer withdraw actions with
+    notices, and no payment/stock side effects
+  - Employee view: browse only, read-only note, no tab strip, and no
+    management/inquiry buttons
 - `src/lib/api.ts` — typed fetch client, includes cookies, supports `PATCH`,
   multipart `FormData` uploads, and authenticated blob downloads with
   `Content-Disposition` filename parsing; converts server errors (including
@@ -649,8 +871,14 @@ added:
   `countInventoryBatch`, `adjustInventoryBatch`, `listStockMovements`,
   `getInventorySummary`, `getInventoryAlerts`, `getValuationReport`,
   `getMovementReport`, `downloadValuationExcel`, `downloadBatchesExcel`,
-  `downloadMovementsExcel`, `downloadProductImportTemplate`, and
-  `importProducts`.
+  `downloadMovementsExcel`, `downloadProductImportTemplate`,
+  `importProducts`, plus M6 clients `listSuppliers`, `createSupplier`,
+  `updateSupplier`, `listCustomers`, `createCustomer`, `updateCustomer`,
+  `listLoyaltyTransactions`, `addLoyaltyTransaction`, `getInventoryAnalysis`,
+  `listMarketplaceListings`, `listMyListings`, `createMarketplaceListing`,
+  `updateMarketplaceListing`, `listInquiries`, `createInquiry`, `updateInquiry`,
+  `listIntegrationApiKeys`, `createIntegrationApiKey`, and
+  `revokeIntegrationApiKey`.
 - `src/lib/app-info.ts` — shared application version displayed in the UI.
 - `src/lib/format.ts` — Persian/Latin digit conversion, Iranian mobile
   normalization and display formatting, Jalali↔Gregorian conversion helpers
@@ -659,16 +887,19 @@ added:
   parsing.
 - `src/lib/labels.ts` — Persian role names.
 - `src/components/` — reusable brand mark, auth visual frame, form field,
-  password input, form alert, form notice, loading view, and workspace shell.
+  password input, form alert, form notice, loading view (`StateBlocks` with
+  loading/error/empty/metric components shared by M6 pages), and workspace
+  shell.
 
 All layout uses logical CSS properties and RTL-native flex/grid. The Vazirmatn
 font is bundled locally through `@fontsource-variable/vazirmatn`; the app does
 not depend on an external font CDN.
 
-## 8. Backend structure after M5
+## 8. Backend structure after M6
 
 - `app/main.py` — creates the FastAPI app, registers health, auth, staff,
-  products, inventory, and reports routers, and applies origin checking and
+  products, inventory, reports, suppliers, customers, marketplace,
+  intelligence, and integrations routers, and applies origin checking and
   security headers.
 - `app/core/config.py` — Pydantic settings loaded from environment and
   `backend/.env`: `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_ENV`,
@@ -676,6 +907,10 @@ not depend on an external font CDN.
 - `app/core/database.py` — SQLAlchemy engine, `SessionLocal`, `Base`, `get_db`.
 - `app/core/inventory.py` — shared stock constant `MAX_STOCK_QUANTITY`
   (1,000,000) and `NEAR_EXPIRY_DAYS` (90).
+- `app/core/growth.py` — M6 limits and constants: `MAX_LOYALTY_POINTS`
+  (10,000,000), marketplace price/quantity limits, analysis window
+  (`7–180` days, default `30`), API key prefix/display length/scopes, and
+  `MAX_ACTIVE_API_KEYS_PER_PHARMACY` (10).
 - `app/core/jalali.py` — pure-Python Jalali calendar conversion and Persian
   digit/number formatting used in workbook exports.
 - `app/core/reports.py` — shared report/import limits (range days, upload and
@@ -687,7 +922,10 @@ not depend on an external font CDN.
 - `app/core/text.py` — Persian/Arabic-to-Latin digit normalization and
   digits-only barcode validation.
 - `app/models/` — `Pharmacy`, `User`, `UserRole`, `UserSession`, `Product`,
-  `InventoryBatch`, `StockMovement`, and `MovementType`.
+  `InventoryBatch`, `StockMovement`, `MovementType`, plus M6 `Supplier`,
+  `Customer`, `LoyaltyTransaction`, `LoyaltyTransactionType`,
+  `MarketplaceListing`, `MarketplaceInquiry`, `ListingStatus`, `InquiryStatus`,
+  and `IntegrationApiKey`.
 - `app/schemas/auth.py` — `RegisterRequest`, `LoginRequest`, `UserOut`,
   `PharmacyOut`. `created_at` is always serialized in UTC.
 - `app/schemas/staff.py` — `StaffCreateRequest` and `StaffUpdateRequest` with
@@ -703,6 +941,19 @@ not depend on an external font CDN.
   `ValuationRowOut`, `ValuationTotalsOut`), movement report
   (`StockMovementReportOut`, `MovementReportSummaryOut`), and
   `ProductImportResultOut`.
+- `app/schemas/suppliers.py` — supplier create/update/output shapes with
+  trimmed text, digit-normalized compact phone validation, email validation,
+  and partial-update null rules.
+- `app/schemas/customers.py` — customer create/update/output, ledger entry
+  create/output, and loyalty operation shapes with canonical mobile,
+  transaction sign rules, note bounds, and partial-update rules.
+- `app/schemas/intelligence.py` — deterministic analysis summary, reorder,
+  expiry-risk, dead-stock, data-quality, and response shapes.
+- `app/schemas/marketplace.py` — listing create/update/output and inquiry
+  create/update/output shapes with price/quantity limits, expiry/partial-update
+  rules, and `price_source: "seller_reported"`.
+- `app/schemas/integrations.py` — API key create request, safe metadata output,
+  and one-time secret creation response.
 - `app/services/auth_service.py` — registration, authentication, session
   resolution, revocation, and expected auth errors.
 - `app/services/staff_service.py` — tenant-scoped listing, creation, and
@@ -721,6 +972,22 @@ not depend on an external font CDN.
   batch, movement, and template exports with RTL sheets, Persian headers,
   Tahoma styling, Jalali text, toman conversion, numeric formats, and
   formula-safe plain-text string cells.
+- `app/services/supplier_service.py` — tenant-scoped supplier listing/search,
+  duplicate-name checks (including `IntegrityError` fallback), creation,
+  partial updates, and archive/restore.
+- `app/services/customer_service.py` — tenant-scoped customer listing/search,
+  mobile-uniqueness handling, archive/restore, and transactional points
+  ledger writes with row locking, archived/balance/cap checks, and safe actor
+  output.
+- `app/services/intelligence_service.py` — deterministic, tenant-scoped
+  inventory analysis: reorder math, expiry risks, dead stock, data quality,
+  rule-based Persian insights, and disclaimer; no external LLM call.
+- `app/services/marketplace_service.py` — listing browse/search, owned listing
+  lifecycle, `price_recorded_at` refresh only on explicit price updates,
+  inquiry creation/visibility/state transitions, and marketplace error types.
+- `app/services/integration_service.py` — `pmk_` token generation, SHA-256
+  hashing, prefix display, active-key limit, idempotent revocation, Bearer key
+  authentication, and `last_used_at` updates.
 - `app/api/auth.py` — thin routes for register/login/logout/me and cookie
   helpers.
 - `app/api/staff.py` — thin owner-only routes for `/staff`; converts expected
@@ -735,23 +1002,42 @@ not depend on an external font CDN.
   report, Excel export downloads, template download, and validated multipart
   product import; maps report/import exceptions to Persian `404`/`409`/`413`/
   `422` responses and reads uploads with a hard size cap.
+- `app/api/suppliers.py` — thin `/suppliers` routes using `InventoryAuth` for
+  listing and `ProductEditorAuth` for create/update; maps duplicate-name `409`.
+- `app/api/customers.py` — thin `/customers` routes using `InventoryAuth`;
+  creates customers and points ledger entries, lists ledger entries, and maps
+  Persian `404`/`409` errors for not-found, duplicate mobile, archived, and
+  balance/limit failures.
+- `app/api/intelligence.py` — thin `GET /intelligence/inventory-analysis` route
+  using `ReportAuth` with bounded `window_days`.
+- `app/api/marketplace.py` — thin `/marketplace` routes: browse listings with
+  `InventoryAuth`; owned listings, inquiries, and mutations with `ReportAuth`;
+  maps marketplace service errors to clear Persian `404`/`409`/`422` details.
+- `app/api/integrations.py` — owner-only key list/create/revoke routes and
+  read-only Bearer alert/analysis feed routes using `IntegrationAuth`; maps the
+  active-key limit to `409` and missing keys to `404`/`401`.
 - `app/api/deps.py` — `CurrentAuth`, `require_roles(...)`, `OwnerAuth`,
-  `ProductViewerAuth`, `ProductEditorAuth`, `InventoryAuth`, and `ReportAuth`
-  (owner or manager).
+  `ProductViewerAuth`, `ProductEditorAuth`, `InventoryAuth`, `ReportAuth`
+  (owner or manager), and `IntegrationAuth` (M6 Bearer key resolution with
+  `401` and `WWW-Authenticate: Bearer`).
 - `app/api/health.py` — `/api/v1/health` and `/api/v1/ready`.
 - `alembic/` — migration environment using the same settings, with migrations
   for M1 (`de3aba9328f2`, three tables), M3 (`2788b5811f34`, `products` plus
-  constraints and index), and M4 (`6551c1b995d7`, `inventory_batches` and
-  `stock_movements` with constraints and indexes). M2 and M5 required no schema
-  change.
+  constraints and index), M4 (`6551c1b995d7`, `inventory_batches` and
+  `stock_movements` with constraints and indexes), and M6 (`f61989758ae9`,
+  `suppliers`, `customers`, `loyalty_transactions`, `marketplace_listings`,
+  `marketplace_inquiries`, and `integration_api_keys` with constraints,
+  unique keys, and indexes). M2 and M5 required no schema change.
 - `tests/` — pytest suite. `conftest.py` forces tests onto
   `TEST_DATABASE_URL`, refuses any database name not ending in `_test`, applies
-  migrations, and truncates `stock_movements`, `inventory_batches`, `products`,
-  `user_sessions`, `users`, and `pharmacies` before and after each test.
+  migrations, and truncates `loyalty_transactions`, `marketplace_inquiries`,
+  `marketplace_listings`, `integration_api_keys`, `customers`, `suppliers`,
+  `stock_movements`, `inventory_batches`, `user_sessions`, `users`, `products`,
+  and `pharmacies` before and after each test.
 
-## 9. Automated tests after M5
+## 9. Automated tests after M6
 
-The backend suite currently contains **74 passing tests**. The 29 M1 tests
+The backend suite currently contains **82 passing tests**. The 29 M1 tests
 cover health, phone normalization, registration, password hashing, login,
 session expiry/revocation, CSRF origin checks, cache headers, and production
 cookie flags. The 9 M2 staff tests cover staff role/tenant rules, immediate
@@ -794,6 +1080,34 @@ isolation. The 18 M5 tests add:
   cross-origin state changes rejected; second pharmacy sees only its own data
   and cannot import into or export from another pharmacy
 
+The 8 M6 tests (`tests/test_m6.py`) add:
+
+- Suppliers: owner/manager create/edit/archive/restore, all-staff read access,
+  employee write `403`, duplicate-name `409`, search/status filtering, phone
+  normalization/validation, empty/unknown PATCH `422`, and cross-pharmacy
+  `404` isolation
+- Customers and loyalty: canonical mobile normalization and duplicate `409`,
+  search/status filters, earn/redeem/adjustment ledger entries, newest-first
+  order with actor name/role, over-redemption/cap/archived `409`, sign
+  validation `422`, and isolation across pharmacies
+- Marketplace listings: owner/manager lifecycle, browse visibility for
+  employees and other pharmacies, own-listing isolation, search escaping and
+  digit matching, price/quantity/date validation, `price_recorded_at`
+  preservation on non-price edits and refresh on price edits, and close/reopen
+- Marketplace inquiries: create/accept/decline/withdraw flow, own-listing,
+  closed-listing, duplicate-pending, over-quantity, wrong-role transition, and
+  resolved-inquiry errors, received/sent scopes, and isolation for uninvolved
+  pharmacies
+- Inventory analysis: reorder/shortage/recommended math (`max(shortage,
+  recorded reduction)` capped at 1,000,000), expiry and dead-stock selection,
+  data-quality counts, 4–5 Persian insights, deterministic mode/disclaimer,
+  window validation `7/180` boundaries, role `403`/`401`, and isolation
+- Integration keys and feeds: owner-only listing/creation/revocation, one-time
+  secret and stored-hash/prefix checks, 10-active-key limit `409`, duplicate
+  names, idempotent revoke, validation, cross-pharmacy `404`, feed alerts and
+  analysis parity, `last_used_at`, `401` + `WWW-Authenticate` for
+  missing/wrong-scheme/unknown/revoked keys, and feed isolation
+
 The frontend is checked with `npm run lint` and `npm run build` (TypeScript
 strict checking plus Vite production build).
 
@@ -812,20 +1126,37 @@ strict checking plus Vite production build).
   limiting. M2 adds owner-managed staff accounts but not ownership transfer,
   multiple owners, staff invitations, self-service profile editing, or an audit
   log. M3 adds the product catalog, M4 adds stock batches and movement history,
-  and M5 adds alerts, reports, Excel exports/template, and validated product
-  import; purchasing orders, full supplier accounts, and demand forecasting are
-  still future work. Excel import only creates new products from the standard
-  template — it does not update, archive, or delete existing products and does
-  not import batches or movements. Stock movements are append-only at the API
-  level (no edit or delete routes) and the database enforces quantity/type
-  checks, though the application database role still owns the tables during
-  local development.
-- Report and export queries return all matching rows without pagination or
-  streaming, and movement reports are capped at 366 days; valuation, batch
-  listing, products, and exports are intended for small-to-medium MVP data
+  M5 adds alerts, reports, Excel exports/template, and validated product
+  import, and M6 adds deterministic inventory analysis, suppliers, the loyalty
+  ledger, the B2B marketplace, and read-only integration keys. Purchasing
+  orders, supplier invoicing, demand forecasting, and an external LLM assistant
+  are still future work. Excel import only creates new products from the
+  standard template — it does not update, archive, or delete existing products
+  and does not import batches or movements. Stock movements and loyalty ledger
+  entries are append-only at the API level (no edit or delete routes) and the
+  database enforces quantity/type/sign checks, though the application database
+  role still owns the tables during local development.
+- M6 integration keys are read-only (`alerts:read`, `analysis:read`), capped at
+  10 active keys per pharmacy, hashed with SHA-256, and immediately revocable,
+  but feeds and key creation have **no rate limiting** yet. Treat leaked keys
+  as compromised and revoke them; rate limiting, key rotation prompts, and
+  scope-specific enforcement are hardening work.
+- M6 inventory analysis is deterministic and rule-based. It does not call an
+  LLM, forecast demand with statistics, or produce prescribing/treatment
+  advice. Stock reductions are inferred only from negative count/adjustment
+  movements, not sales (there is no sales ledger), so dead-stock/reduction
+  signals are limited to recorded inventory writes.
+- The M6 marketplace is a coordination board only: no payment, escrow,
+  delivery, licensing verification, stock reservation, or automatic stock or
+  loyalty updates. Prices are unverified seller-reported data. Listings and
+  inquiries are never deleted; there is no admin moderation or abuse-reporting
+  workflow yet.
+- Report, export, supplier, customer, marketplace, and analysis queries return
+  all matching rows without pagination or streaming, and movement reports are
+  capped at 366 days; these features are intended for small-to-medium MVP data
   sizes. Add pagination, streaming workbooks, and further indexes before large
-  data sets. Movement history is capped by a `limit` of up to 200 per request
-  and has no cursor pagination yet.
+  data sets. Movement, ledger, and feed history use simple caps (up to 200 for
+  movements/ledger listings) with no cursor pagination yet.
 - Excel import is deliberately limited to `.xlsx` uploads up to 2 MiB, at most
   500 product rows, 500 ZIP entries, 20 MiB total uncompressed archive size,
   and 20 displayed error messages. It never evaluates workbook formulas or

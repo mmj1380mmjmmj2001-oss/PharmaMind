@@ -7,11 +7,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from app.api.auth import router as auth_router
+from app.api.customers import router as customers_router
 from app.api.health import router as health_router
+from app.api.integrations import router as integrations_router
+from app.api.intelligence import router as intelligence_router
 from app.api.inventory import router as inventory_router
+from app.api.marketplace import router as marketplace_router
 from app.api.products import router as products_router
 from app.api.reports import router as reports_router
 from app.api.staff import router as staff_router
+from app.api.suppliers import router as suppliers_router
 from app.core.config import get_settings
 from app.core.database import engine
 
@@ -33,11 +38,14 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         description=(
             "AI-powered pharmacy management platform. "
-            "M5 includes pharmacy registration, secure sessions, staff accounts, "
+            "M6 includes pharmacy registration, secure sessions, staff accounts, "
             "role-based access control, a tenant-isolated product catalog, "
             "inventory batches with expiry tracking, receiving, counts, "
             "adjustments, append-only movement history, actionable alerts, "
-            "inventory reports, Excel exports, and validated Excel product import."
+            "inventory reports, Excel exports, validated Excel product import, "
+            "supplier management, a loyalty points ledger, a pharmacy-to-pharmacy "
+            "B2B marketplace, deterministic inventory analysis, and revocable "
+            "read-only integration keys."
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -72,6 +80,11 @@ def create_app() -> FastAPI:
     application.include_router(products_router, prefix=settings.api_v1_prefix)
     application.include_router(inventory_router, prefix=settings.api_v1_prefix)
     application.include_router(reports_router, prefix=settings.api_v1_prefix)
+    application.include_router(suppliers_router, prefix=settings.api_v1_prefix)
+    application.include_router(customers_router, prefix=settings.api_v1_prefix)
+    application.include_router(marketplace_router, prefix=settings.api_v1_prefix)
+    application.include_router(intelligence_router, prefix=settings.api_v1_prefix)
+    application.include_router(integrations_router, prefix=settings.api_v1_prefix)
     return application
 
 

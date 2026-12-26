@@ -654,3 +654,381 @@ export function importProducts(
     signal,
   })
 }
+
+// ---------------------------------------------------------------------------
+// M6: Suppliers, loyalty customers, marketplace, analysis, integrations
+// ---------------------------------------------------------------------------
+
+export type SupplierStatus = 'active' | 'archived' | 'all'
+
+export type Supplier = {
+  id: string
+  name: string
+  contact_name: string | null
+  phone: string | null
+  email: string | null
+  address: string | null
+  notes: string | null
+  is_archived: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type SupplierCreatePayload = {
+  name: string
+  contact_name?: string | null
+  phone?: string | null
+  email?: string | null
+  address?: string | null
+  notes?: string | null
+}
+
+export type SupplierUpdatePayload = Partial<SupplierCreatePayload> & {
+  is_archived?: boolean
+}
+
+export function listSuppliers(
+  params: { search?: string; status?: SupplierStatus } = {},
+  signal?: AbortSignal,
+): Promise<Supplier[]> {
+  const query = new URLSearchParams()
+  if (params.search?.trim()) query.set('search', params.search.trim())
+  if (params.status) query.set('status', params.status)
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return request<Supplier[]>(`/suppliers${suffix}`, { signal })
+}
+
+export function createSupplier(payload: SupplierCreatePayload): Promise<Supplier> {
+  return request<Supplier>('/suppliers', { method: 'POST', body: payload })
+}
+
+export function updateSupplier(
+  supplierId: string,
+  payload: SupplierUpdatePayload,
+): Promise<Supplier> {
+  return request<Supplier>(`/suppliers/${supplierId}`, { method: 'PATCH', body: payload })
+}
+
+export type CustomerStatus = 'active' | 'archived' | 'all'
+export type LoyaltyTransactionType = 'earn' | 'redeem' | 'adjustment'
+
+export type Customer = {
+  id: string
+  full_name: string
+  mobile_number: string
+  notes: string | null
+  loyalty_points: number
+  is_archived: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type LoyaltyTransaction = {
+  id: string
+  customer_id: string
+  transaction_type: LoyaltyTransactionType
+  points_delta: number
+  points_after: number
+  note: string
+  performed_by_name: string
+  performed_by_role: UserRole
+  created_at: string
+}
+
+export type CustomerLoyaltyOperation = {
+  customer: Customer
+  transaction: LoyaltyTransaction
+}
+
+export type CustomerCreatePayload = {
+  full_name: string
+  mobile_number: string
+  notes?: string | null
+}
+
+export type CustomerUpdatePayload = Partial<CustomerCreatePayload> & {
+  is_archived?: boolean
+}
+
+export type LoyaltyTransactionCreatePayload = {
+  transaction_type: LoyaltyTransactionType
+  points_delta: number
+  note: string
+}
+
+export function listCustomers(
+  params: { search?: string; status?: CustomerStatus } = {},
+  signal?: AbortSignal,
+): Promise<Customer[]> {
+  const query = new URLSearchParams()
+  if (params.search?.trim()) query.set('search', params.search.trim())
+  if (params.status) query.set('status', params.status)
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return request<Customer[]>(`/customers${suffix}`, { signal })
+}
+
+export function createCustomer(payload: CustomerCreatePayload): Promise<Customer> {
+  return request<Customer>('/customers', { method: 'POST', body: payload })
+}
+
+export function updateCustomer(
+  customerId: string,
+  payload: CustomerUpdatePayload,
+): Promise<Customer> {
+  return request<Customer>(`/customers/${customerId}`, { method: 'PATCH', body: payload })
+}
+
+export function listLoyaltyTransactions(
+  customerId: string,
+  signal?: AbortSignal,
+): Promise<LoyaltyTransaction[]> {
+  return request<LoyaltyTransaction[]>(`/customers/${customerId}/transactions`, { signal })
+}
+
+export function addLoyaltyTransaction(
+  customerId: string,
+  payload: LoyaltyTransactionCreatePayload,
+): Promise<CustomerLoyaltyOperation> {
+  return request<CustomerLoyaltyOperation>(`/customers/${customerId}/transactions`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export type ListingStatus = 'active' | 'closed'
+export type ListingStatusFilter = 'active' | 'closed' | 'all'
+export type InquiryStatus = 'pending' | 'accepted' | 'declined' | 'withdrawn'
+export type InquiryScope = 'received' | 'sent'
+export type InquiryTargetStatus = 'accepted' | 'declined' | 'withdrawn'
+
+export type MarketplaceListing = {
+  id: string
+  title: string
+  generic_name: string | null
+  category: string | null
+  description: string | null
+  quantity: number
+  unit: string
+  unit_price_irr: number
+  expiry_date: string | null
+  status: ListingStatus
+  seller_pharmacy_name: string
+  is_own: boolean
+  price_source: 'seller_reported'
+  price_recorded_at: string
+  created_at: string
+  updated_at: string
+}
+
+export type ListingCreatePayload = {
+  title: string
+  generic_name?: string | null
+  category?: string | null
+  description?: string | null
+  quantity: number
+  unit?: string
+  unit_price_irr: number
+  expiry_date?: string | null
+}
+
+export type ListingUpdatePayload = Partial<ListingCreatePayload> & {
+  status?: ListingStatus
+}
+
+export type MarketplaceInquiry = {
+  id: string
+  listing_id: string
+  listing_title: string
+  listing_unit: string
+  listing_unit_price_irr: number
+  listing_status: ListingStatus
+  quantity: number
+  message: string
+  status: InquiryStatus
+  seller_pharmacy_name: string
+  buyer_pharmacy_name: string
+  created_by_name: string
+  direction: InquiryScope
+  created_at: string
+  updated_at: string
+}
+
+export type InquiryCreatePayload = {
+  quantity: number
+  message: string
+}
+
+export function listMarketplaceListings(
+  params: { search?: string } = {},
+  signal?: AbortSignal,
+): Promise<MarketplaceListing[]> {
+  const query = new URLSearchParams()
+  if (params.search?.trim()) query.set('search', params.search.trim())
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return request<MarketplaceListing[]>(`/marketplace/listings${suffix}`, { signal })
+}
+
+export function listMyListings(
+  params: { status?: ListingStatusFilter } = {},
+  signal?: AbortSignal,
+): Promise<MarketplaceListing[]> {
+  const query = new URLSearchParams()
+  if (params.status) query.set('status', params.status)
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return request<MarketplaceListing[]>(`/marketplace/listings/mine${suffix}`, { signal })
+}
+
+export function createMarketplaceListing(
+  payload: ListingCreatePayload,
+): Promise<MarketplaceListing> {
+  return request<MarketplaceListing>('/marketplace/listings', { method: 'POST', body: payload })
+}
+
+export function updateMarketplaceListing(
+  listingId: string,
+  payload: ListingUpdatePayload,
+): Promise<MarketplaceListing> {
+  return request<MarketplaceListing>(`/marketplace/listings/${listingId}`, {
+    method: 'PATCH',
+    body: payload,
+  })
+}
+
+export function listInquiries(
+  scope: InquiryScope = 'received',
+  signal?: AbortSignal,
+): Promise<MarketplaceInquiry[]> {
+  return request<MarketplaceInquiry[]>(`/marketplace/inquiries?scope=${scope}`, { signal })
+}
+
+export function createInquiry(
+  listingId: string,
+  payload: InquiryCreatePayload,
+): Promise<MarketplaceInquiry> {
+  return request<MarketplaceInquiry>(`/marketplace/listings/${listingId}/inquiries`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function updateInquiry(
+  inquiryId: string,
+  payload: { status: InquiryTargetStatus },
+): Promise<MarketplaceInquiry> {
+  return request<MarketplaceInquiry>(`/marketplace/inquiries/${inquiryId}`, {
+    method: 'PATCH',
+    body: payload,
+  })
+}
+
+export type InventoryAnalysisSummary = {
+  active_products: number
+  archived_products: number
+  in_stock_batches: number
+  low_stock_products: number
+  expired_batches: number
+  near_expiry_batches: number
+  inventory_value_irr: number
+  expired_value_irr: number
+  near_expiry_value_irr: number
+  unpriced_products: number
+  dead_stock_products: number
+  dead_stock_value_irr: number
+}
+
+export type ReorderRecommendation = {
+  product_id: string
+  product_name: string
+  product_generic_name: string | null
+  product_unit: string
+  sellable_quantity: number
+  reorder_point: number
+  shortage: number
+  recent_reduction_quantity: number
+  recommended_order_quantity: number
+}
+
+export type ExpiryRisk = {
+  batch_id: string
+  product_id: string
+  product_name: string
+  product_unit: string
+  batch_number: string
+  expiry_date: string
+  days_until_expiry: number
+  expiry_state: 'expired' | 'near_expiry'
+  quantity_on_hand: number
+  stock_value_irr: number | null
+}
+
+export type DeadStockRow = {
+  product_id: string
+  product_name: string
+  product_unit: string
+  sellable_quantity: number
+  stock_value_irr: number | null
+}
+
+export type DataQuality = {
+  active_products_missing_purchase_price: number
+  active_products_missing_selling_price: number
+  active_products_missing_barcode: number
+}
+
+export type InventoryAnalysis = {
+  generated_for_date: string
+  window_days: number
+  near_expiry_days: number
+  analysis_mode: 'deterministic'
+  summary: InventoryAnalysisSummary
+  reorder_recommendations: ReorderRecommendation[]
+  expiry_risks: ExpiryRisk[]
+  dead_stock: DeadStockRow[]
+  data_quality: DataQuality
+  insights: string[]
+  disclaimer: string
+}
+
+export function getInventoryAnalysis(
+  windowDays = 30,
+  signal?: AbortSignal,
+): Promise<InventoryAnalysis> {
+  return request<InventoryAnalysis>(`/intelligence/inventory-analysis?window_days=${windowDays}`, {
+    signal,
+  })
+}
+
+export type IntegrationApiKey = {
+  id: string
+  name: string
+  key_prefix: string
+  scopes: string[]
+  is_active: boolean
+  created_by_name: string
+  last_used_at: string | null
+  revoked_at: string | null
+  created_at: string
+}
+
+export type IntegrationApiKeyCreate = IntegrationApiKey & {
+  api_key: string
+}
+
+export function listIntegrationApiKeys(signal?: AbortSignal): Promise<IntegrationApiKey[]> {
+  return request<IntegrationApiKey[]>('/integrations/api-keys', { signal })
+}
+
+export function createIntegrationApiKey(payload: {
+  name: string
+}): Promise<IntegrationApiKeyCreate> {
+  return request<IntegrationApiKeyCreate>('/integrations/api-keys', {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function revokeIntegrationApiKey(keyId: string): Promise<IntegrationApiKey> {
+  return request<IntegrationApiKey>(`/integrations/api-keys/${keyId}/revoke`, {
+    method: 'POST',
+  })
+}
