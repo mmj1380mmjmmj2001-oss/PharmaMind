@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   BadgeCheck,
+  BarChart3,
   Boxes,
   CalendarClock,
   Check,
@@ -65,13 +66,13 @@ const nextSteps = [
   },
   {
     title: 'هشدارها، گزارش‌ها و خروجی اکسل',
-    description: 'گزارش‌های موجودی و انقضا، خروجی اکسل و هشدارهای کاربردی.',
-    state: 'next' as const,
+    description: 'گزارش ارزش موجودی و حرکات، خروجی و ورود اکسل و هشدارهای کاربردی.',
+    state: 'done' as const,
   },
   {
     title: 'تحلیل هوشمند و بازارگاه',
     description: 'تحلیل موجودی، مدیریت تأمین‌کنندگان و قابلیت‌های آینده.',
-    state: 'planned' as const,
+    state: 'next' as const,
   },
 ]
 
@@ -421,6 +422,13 @@ export default function DashboardPage() {
                 <Boxes size={16} aria-hidden="true" />
                 ورود به موجودی و انبار
               </Link>
+              <Link
+                to="/reports"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800"
+              >
+                <BarChart3 size={16} aria-hidden="true" />
+                هشدارها و گزارش‌ها
+              </Link>
               {isOwner && (
                 <Link
                   to="/staff"
@@ -615,9 +623,7 @@ export default function DashboardPage() {
                     'mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-extrabold',
                     step.state === 'done'
                       ? 'bg-emerald-600 text-white'
-                      : step.state === 'next'
-                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/25'
-                        : 'bg-slate-100 text-slate-500',
+                      : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/25',
                   ].join(' ')}
                 >
                   {step.state === 'done' ? (
@@ -628,14 +634,7 @@ export default function DashboardPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p
-                      className={[
-                        'text-sm font-bold',
-                        step.state === 'planned' ? 'text-slate-600' : 'text-slate-900',
-                      ].join(' ')}
-                    >
-                      {step.title}
-                    </p>
+                    <p className="text-sm font-bold text-slate-900">{step.title}</p>
                     {step.state === 'done' && (
                       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                         انجام شد
@@ -658,7 +657,8 @@ export default function DashboardPage() {
             <p className="text-xs leading-6 text-slate-600">
               آمار محصولات و موجودی از داده‌های واقعی داروخانه شما خوانده می‌شود؛ ارزش موجودی
               بر اساس قیمت خرید، هشدار کمبود بر اساس نقطه سفارش و اقلام نزدیک انقضا بر اساس
-              تاریخ انقضای بچ‌های دارای موجودی محاسبه می‌شوند.
+              تاریخ انقضای بچ‌های دارای موجودی محاسبه می‌شوند. گزارش‌ها و خروجی اکسل نیز از
+              همین داده‌ها ساخته می‌شوند.
             </p>
           </div>
         </section>

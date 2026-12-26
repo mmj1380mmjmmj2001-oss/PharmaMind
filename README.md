@@ -3,53 +3,59 @@
 AI-powered pharmacy management and pharmaceutical intelligence platform, designed
 for pharmacies in Iran and built to support future international expansion.
 
-The current milestone is **M4 — Inventory (batches, expiry dates, stock
-receiving, counts, adjustments, and movement history)** (version `0.5.0`):
+The current milestone is **M5 — Alerts, reports, and Excel export/import**
+(version `0.6.0`):
 
-- Pharmacy-owned stock batches identified by product, batch number, and expiry
-  date, with an immutable movement history for every quantity change
-- Any signed-in pharmacy user (`owner`, `manager`, or `employee`) can view batch
-  lists, the inventory summary, and movement history, and can receive stock,
-  record physical counts, and make reasoned adjustments
-- Staff receive stock against an active product with a batch number, a Jalali
-  expiry date (stored as a calendar `DATE`), and a quantity. The same product,
-  batch number, and expiry adds to the existing batch; the same batch number
-  with a different expiry is rejected with `409`
-- Expiry dates before today in Tehran are rejected (`422`), as are receipts for
-  archived products (`409`). Batch numbers accept Persian or Latin digits and
-  are normalized to Latin digits
-- Counts set a batch to the physically counted quantity (0 to 1,000,000),
-  including zero-delta counts; adjustments require a non-zero signed delta and
-  a mandatory reason. Quantities can never go below zero or above 1,000,000
-- Movements are append-only: every receipt, count, and adjustment records the
-  batch, quantity delta, resulting quantity, note, user name, role, and UTC
-  time. There are no edit or delete routes for batches or movements
-- Batch browsing supports search (product name, generic name, barcode, shelf
-  location, and batch number; Persian/Latin digits; literal `%`/`_`), expiry
-  status filters (`in_stock`, `expiring_soon`, `expired`, `all`), and an
-  optional `product_id`
-- The dashboard shows real catalog and inventory statistics: active and
-  archived products, inventory value based on purchase price (shown in toman),
-  low-stock active products (excluding expired batches), and batches expiring
-  within 90 days. Unpriced batches are reported separately and never counted as
-  zero-value stock
-- Cross-pharmacy isolation: every batch, movement, operation, and summary is
-  scoped to the signed-in user's pharmacy; another pharmacy's product or batch
-  returns `404`
-- Responsive, Persian-first RTL inventory UI with Jalali date selectors and
-  server-side role enforcement
-- Automated backend tests covering inventory operations, validation, expiry
-  boundaries, history ordering, summary math, roles, and two-pharmacy isolation
+- Actionable inventory alerts from real data: active products whose sellable
+  quantity (excluding expired batches) is below their reorder point, in-stock
+  batches already expired, and in-stock batches expiring today through 90 days
+  ahead in Tehran. Any signed-in pharmacy user (`owner`, `manager`, or
+  `employee`) can read them
+- Inventory reports for **owner** and **manager** (`ReportAuth`): valuation
+  grouped by product (total, sellable, expired, near-expiry quantities and IRR
+  value from purchase price), and a movement report with totals for a Tehran
+  calendar date range (default last 30 days including today; at most 366 days)
+- Real `.xlsx` exports via `openpyxl`: valuation, filtered batches (search,
+  expiry state, optional product), and movements for a date range. Workbooks
+  use RTL sheet views, Persian headers, Tahoma font, Jalali dates, toman
+  prices, `#,##0` numeric formatting, summary sheets for valuation/movements,
+  and fixed ASCII filenames. User-entered strings are written as plain text,
+  never as formulas
+- Downloadable Persian product import template and a validated product import
+  endpoint for owner/manager. Only `.xlsx` files up to 2 MiB with at most 500
+  product rows are accepted. Headers must match the 11-column template (in any
+  column order, ignoring extra spaces, Arabic/Persian yeh/kaf variants, and
+  ZWNJ differences). All rows are validated before anything is written; one
+  transaction imports every product or none. Errors are Persian and include
+  row numbers, with at most 20 error messages plus a truncation notice.
+  Barcodes repeated in the file or already in the pharmacy are rejected, unit
+  defaults to `عدد`, prices are entered in toman and stored as IRR (×10), and
+  blank rows are skipped
+- Import hardening: `defusedxml` is installed and used by `openpyxl` when
+  available, and uploaded ZIP archives are rejected before XML parsing when
+  they contain more than 500 entries or more than 20 MiB of uncompressed data
+- Responsive, Persian-first RTL reports page at `/reports`: alerts for all
+  staff; valuation, movements, exports, template, and import for owner/manager;
+  employees see only alerts plus an access note. Jalali date selectors, client
+  validation, loading/error/empty states, and no fabricated data
+- Cross-pharmacy isolation on every alert, report, export, and import; RBAC is
+  enforced server-side, and signed-out requests receive `401`
+- Automated backend tests cover alert math and ordering, valuation/movement
+  reports, Tehran date boundaries, Excel exports and formula safety, template
+  round-trip, import validation/atomicity/size and archive limits, roles, CSRF
+  origin checks, and two-pharmacy isolation
 
-M4 builds on **M3** (product catalog), **M2** (staff accounts, roles, and
-cross-pharmacy isolation), **M1** (pharmacy registration, Argon2id passwords,
-server-side `HttpOnly` cookie sessions, protected login/logout), and the **M0
-foundation** (FastAPI, PostgreSQL, SQLAlchemy, Alembic, React + TypeScript +
-Vite, Tailwind CSS, Vazirmatn).
+M5 builds on **M4** (inventory batches, expiry tracking, receiving, counts,
+adjustments, and append-only movement history), **M3** (product catalog), **M2**
+(staff accounts, roles, and cross-pharmacy isolation), **M1** (pharmacy
+registration, Argon2id passwords, server-side `HttpOnly` cookie sessions,
+protected login/logout), and the **M0 foundation** (FastAPI, PostgreSQL,
+SQLAlchemy, Alembic, React + TypeScript + Vite, Tailwind CSS, Vazirmatn).
 
-M4 adds one database migration, `6551c1b995d7_create_inventory_batches_and_stock_.py`,
-which creates the `inventory_batches` and `stock_movements` tables. No real
-patient data is used, and there is no fake sample data in the interface.
+M5 adds no database schema change or migration. The current migration remains
+`6551c1b995d7_create_inventory_batches_and_stock_.py` from M4; both local
+databases are at that head. No real patient data is used, and there is no fake
+sample data in the interface.
 
 For a beginner-friendly explanation of the design, read
 [`docs/architecture.md`](docs/architecture.md).
@@ -64,14 +70,17 @@ For a beginner-friendly explanation of the design, read
 │   │   │   ├── auth.py             Register, login, logout, current user
 │   │   │   ├── staff.py            Owner-only staff management endpoints
 │   │   │   ├── products.py         Catalog list/search, create, edit, archive
-│   │   │   ├── inventory.py        Stock batches, receiving, counts, adjustments, history, summary
-│   │   │   ├── deps.py             Current-user dependency and role checks
+│   │   │   ├── inventory.py        Stock batches, receiving, counts, adjustments, history, summary, alerts
+│   │   │   ├── reports.py          Valuation/movement reports, Excel exports, template, product import
+│   │   │   ├── deps.py             Current-user dependency and role checks (including ReportAuth)
 │   │   │   └── health.py           Health and database readiness
 │   │   ├── core/
 │   │   │   ├── config.py           Settings from environment and .env
 │   │   │   ├── database.py         SQLAlchemy engine and session factory
 │   │   │   ├── inventory.py        Stock quantity limit and near-expiry window
+│   │   │   ├── jalali.py           Pure-Python Jalali date formatting helpers
 │   │   │   ├── phone.py            Iranian mobile normalization
+│   │   │   ├── reports.py          Report/import limits and template columns
 │   │   │   ├── security.py         Argon2id and session-token helpers
 │   │   │   └── text.py             Digit and barcode normalization
 │   │   ├── models/                 SQLAlchemy tables
@@ -84,12 +93,15 @@ For a beginner-friendly explanation of the design, read
 │   │   │   ├── auth.py             Auth request/response shapes
 │   │   │   ├── staff.py            Staff create/update request shapes
 │   │   │   ├── products.py         Product create/update/output shapes
-│   │   │   └── inventory.py        Inventory request/response shapes
+│   │   │   ├── inventory.py        Inventory request/response shapes
+│   │   │   └── reports.py          Alert, report, and import result shapes
 │   │   ├── services/
 │   │   │   ├── auth_service.py     Authentication business rules
 │   │   │   ├── staff_service.py    Staff rules and tenant isolation
 │   │   │   ├── product_service.py  Catalog rules, search, and tenant isolation
-│   │   │   └── inventory_service.py  Inventory rules, expiry status, summary math
+│   │   │   ├── inventory_service.py  Inventory rules, expiry status, summary math
+│   │   │   ├── report_service.py   Alerts, valuation, movements, validated import
+│   │   │   └── excel_service.py    RTL Persian Excel workbooks and template
 │   │   └── main.py                 App entry point and security headers
 │   ├── alembic/
 │   │   └── versions/
@@ -102,6 +114,7 @@ For a beginner-friendly explanation of the design, read
 │   │   ├── test_staff.py           Staff roles, permissions, isolation
 │   │   ├── test_products.py        Catalog CRUD, search, isolation, roles
 │   │   ├── test_inventory.py       Batches, expiry, counts, adjustments, summary, roles, isolation
+│   │   ├── test_reports.py         Alerts, reports, Excel exports, import validation, roles, isolation
 │   │   ├── test_health.py          Health, readiness, security headers
 │   │   └── test_phone.py           Mobile normalization cases
 │   ├── .env.example                Template for local configuration
@@ -116,7 +129,7 @@ For a beginner-friendly explanation of the design, read
 │       │   └── useAuth.ts          Auth hook
 │       ├── components/             Workspace shell, auth layout, fields, alerts
 │       ├── lib/
-│       │   ├── api.ts              Typed API client
+│       │   ├── api.ts              Typed API client, uploads and file downloads
 │       │   ├── app-info.ts         Shared application version
 │       │   ├── format.ts           Digits, Jalali conversion, toman/IRR, signed quantities
 │       │   ├── labels.ts           Persian role labels
@@ -127,7 +140,8 @@ For a beginner-friendly explanation of the design, read
 │       │   ├── DashboardPage.tsx   Protected workspace dashboard and live stats
 │       │   ├── StaffPage.tsx       Owner-only staff management page
 │       │   ├── ProductsPage.tsx    Role-aware product catalog and search
-│       │   └── InventoryPage.tsx   Batches, receiving, counts, adjustments, history
+│       │   ├── InventoryPage.tsx   Batches, receiving, counts, adjustments, history
+│       │   └── ReportsPage.tsx     Alerts, reports, Excel exports, template, product import
 │       ├── App.tsx                 Routes
 │       ├── main.tsx                Providers and entry point
 │       └── index.css               Tailwind CSS and RTL base styles
@@ -148,14 +162,21 @@ For a beginner-friendly explanation of the design, read
 | PostgreSQL | 16.16 | Store application data |
 | `uv` | 0.14.0 | Manage the Python version and packages |
 
-Key packages added in M1 (reused by M2–M4):
+Key packages added in M1 (reused by M2–M5):
 
 - Backend: `argon2-cffi` 25.1.0
 - Frontend: `react-router-dom` 7.18.8
 
 M2 and M3 add no new packages. M4 adds `tzdata` 2026.6 to the backend so
 `ZoneInfo("Asia/Tehran")` works reliably on Windows and minimal deployments; it
-adds no new frontend packages.
+adds no new frontend packages. M5 adds these backend packages and no new
+frontend packages:
+
+- `openpyxl` 3.1.5 and its dependency `et-xmlfile` 2.0.0 — build and read Excel
+  workbooks
+- `python-multipart` 0.0.37 — parse multipart file uploads in FastAPI
+- `defusedxml` 0.7.1 — hardened XML parsing; `openpyxl` detects and uses it
+  automatically to reduce XML attack risk when reading uploaded workbooks
 
 On a different Windows 10 computer, install Git, Node.js LTS, Python 3.12, and
 PostgreSQL 16 first. `uv` is optional but useful when the official Python
@@ -224,10 +245,10 @@ From `frontend`:
 npm install
 ```
 
-### Updating an existing earlier checkout to M4
+### Updating an existing earlier checkout to M5
 
 The current machine has already done this. On another computer that previously
-had M0, M1, M2, or M3, run from the project root:
+had M0, M1, M2, M3, or M4, run from the project root:
 
 ```powershell
 cd backend
@@ -237,10 +258,10 @@ cd ..\frontend
 npm install
 ```
 
-M4 adds the `tzdata` backend timezone package and the `inventory_batches` and
-`stock_movements` migration, so these commands confirm dependencies and bring
-the database to the M4 schema. The development database has already been
-upgraded to `6551c1b995d7`.
+M5 adds `openpyxl`, `python-multipart`, and `defusedxml` to the backend, so
+installing `requirements.txt` makes the report and import endpoints available.
+M5 has no schema migration; the database remains at M4 revision
+`6551c1b995d7`, which the development database has already applied.
 
 ## Run the application in development
 
@@ -322,14 +343,39 @@ through Vite's development proxy to the backend.
 12. Search batches with **«جستجو در بچ‌ها»** and switch between **«دارای موجودی»**,
     **«نزدیک انقضا»**, **«منقضی»**, and **«همه»**. Filter the movement history by
     **«دریافت»**, **«شمارش»**, and **«اصلاح»**.
-13. Use **«خروج»** to end the owner session. The server revokes it, not just the
+13. Open **«گزارش‌ها»** from the sidebar (or the dashboard button) to reach
+    **«هشدارها و گزارش‌ها»**. The default **«هشدارهای موجودی»** tab shows real
+    low-stock active products (sellable stock excluding expired batches versus
+    reorder point), expired in-stock batches, and batches expiring today
+    through 90 days ahead, with Jalali expiry dates and day counts.
+14. Owners and managers also see **«ارزش موجودی»**, **«حرکات انبار»**, and
+    **«خروجی اکسل و ورود محصولات»**. The valuation tab groups in-stock batches
+    by product with quantities and toman value; products without a purchase
+    price are shown as «ثبت نشده» and counted separately. The movements tab
+    defaults to the last 30 days, lets you pick a Jalali start/end range (at
+    most 366 days, start not after end), and shows summary totals plus
+    newest-first movements.
+15. In **«خروجی اکسل و ورود محصولات»**, download the valuation workbook, the
+    batch workbook (optionally filtered by search and expiry status), and the
+    movement workbook for the range selected in the movements tab. Files open
+    in Excel with RTL sheets, Persian headers, Jalali dates, and toman values.
+16. Download **«قالب اکسل محصولات»**, fill rows with at least a product name,
+    and choose the `.xlsx` file under **«فایل اکسل محصولات»** using
+    **«انتخاب فایل اکسل»**, then press **«ورود محصولات»**. Validation failures
+    appear as Persian messages with row numbers, and nothing is imported. A
+    valid file imports all rows at once; the success notice shows the count and
+    alerts/reports refresh automatically.
+17. Use **«خروج»** to end the owner session. The server revokes it, not just the
     browser.
-14. Log in as the manager or employee with the mobile number and password you
-    assigned. A manager can add, edit, archive, and restore products; an
-    employee sees the catalog and search read-only. Both manager and employee
-    can view inventory and perform receipts, counts, and adjustments. Neither
-    sees the staff management link, and visiting `/staff` sends them back to
-    `/`.
+18. Log in as the manager or employee with the mobile number and password you
+    assigned. A manager can add, edit, archive, and restore products, use all
+    inventory operations, and open every reports tab (alerts, valuation,
+    movements, Excel export/import). An employee sees the catalog and search
+    read-only, can view inventory and perform receipts/counts/adjustments, and
+    on `/reports` sees only **«هشدارهای موجودی»** with a note that reports and
+    Excel are limited to owners and managers. Direct report/export/import API
+    calls as an employee return `403`. Neither manager nor employee sees the
+    staff management link, and visiting `/staff` sends them back to `/`.
 
 There are no pre-seeded accounts. Create your own local account through the
 registration page. Dashboard and inventory numbers are calculated from the
@@ -523,6 +569,134 @@ Important behavior:
   UTC timestamps and `Cache-Control: no-store`, and state-changing requests are
   origin-checked like the other modules.
 
+## Alerts, reports, and Excel API (M5)
+
+Alerts are an `InventoryAuth` endpoint, so any signed-in pharmacy user
+(`owner`, `manager`, or `employee`) can read them. Every route under
+`/api/v1/reports` requires `ReportAuth` (`owner` or `manager`); employees and
+other pharmacy roles receive `403` with `شما به این بخش دسترسی ندارید.`, and
+signed-out requests receive `401`. Every query derives the pharmacy from the
+session.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/inventory/alerts` | Low-stock, expired, and near-expiry alerts |
+| `GET` | `/reports/valuation` | Inventory valuation grouped by product |
+| `GET` | `/reports/movements?from_date&to_date` | Movement ledger and totals for a Tehran date range |
+| `GET` | `/reports/export/valuation.xlsx` | Excel workbook for the valuation report |
+| `GET` | `/reports/export/batches.xlsx?search&status&product_id` | Excel workbook for filtered batches |
+| `GET` | `/reports/export/movements.xlsx?from_date&to_date` | Excel workbook for movements in a range |
+| `GET` | `/reports/import/products/template.xlsx` | Download the Persian product import template |
+| `POST` | `/reports/import/products` | Validate a multipart `file` and import products (`201`) |
+
+Important behavior:
+
+- **Alerts:** only batches with `quantity_on_hand > 0` are considered.
+  `expired` contains batches whose expiry is before today in Tehran;
+  `near_expiry` contains batches expiring today through 90 days ahead (the same
+  batch can only be in one of those lists). `low_stock` contains active
+  products whose sellable quantity (sum of non-expired batches) is below their
+  reorder point, with `shortage = reorder_point - sellable_quantity`; products
+  with no batches count as sellable quantity `0`. Low-stock rows are sorted by
+  shortage descending, then name and ID; expiry rows are sorted by expiry date
+  ascending, then product name, batch number, and ID. Archived products do not
+  produce low-stock alerts, but their existing batches still appear in expiry
+  alerts with `product_is_archived: true`. Responses include
+  `generated_for_date` (Tehran today) and `near_expiry_days: 90`.
+- **Valuation:** `GET /reports/valuation` groups every in-stock batch
+  (`quantity_on_hand > 0`, including expired batches and batches of archived
+  products) by product. Each row reports `total_quantity`, `sellable_quantity`
+  (total minus expired), `expired_quantity`, `near_expiry_quantity` (expiry
+  today through 90 days, a subset of sellable), and
+  `inventory_value_irr = total_quantity × purchase_price_irr`. Unpriced
+  products have `purchase_price_irr: null` and `inventory_value_irr: null`;
+  totals sum only priced rows and count `unpriced_products` separately.
+  `totals` also carries `product_count`, `total_quantity`, `sellable_quantity`,
+  `expired_quantity`, and `near_expiry_quantity`. Rows are ordered by product
+  name, then ID.
+- **Movement report:** `GET /reports/movements` accepts optional ISO
+  `from_date` and `to_date`. `to_date` defaults to today in Tehran;
+  `from_date` defaults to `to_date - 29 days`, so an omitted range covers 30
+  calendar days including today. Dates are Tehran calendar days and both ends
+  are inclusive; the service converts the Tehran midnight bounds to UTC and
+  queries `created_at >= start` and `< end`. A start after the end returns
+  `422` with `تاریخ شروع گزارش نباید بعد از تاریخ پایان آن باشد.`; a range
+  longer than 366 days (difference greater than 365) returns `422` with
+  `بازه گزارش حداکثر می‌تواند ۳۶۶ روز باشد.`. Rows are newest first and use
+  the same safe movement shape as inventory history. `summary` reports
+  `movement_count`, `receipt_quantity`, `count_net_delta`,
+  `adjustment_net_delta`, and `net_delta`.
+- **Excel exports:** built with `openpyxl` 3.1.5. Every sheet view is
+  right-to-left, headers use Tahoma bold white on green, body cells use Tahoma,
+  and headers are Persian. Dates are Jalali text (for example
+  `۵ دی ۱۴۰۵`); movement timestamps include Jalali date and Tehran time.
+  Numeric cells use `#,##0`; prices are converted from stored IRR to whole
+  toman in the workbook. Valuation exports contain a main sheet and a
+  `خلاصه` summary sheet; movement exports contain the ledger and `خلاصه`;
+  batch exports contain one sheet with the same `search`/`status`/`product_id`
+  filters and order as `GET /inventory/batches` (`status` defaults to
+  `in_stock`). Every user-entered string is forced to a plain string cell, so
+  values beginning with `=` cannot become spreadsheet formulas. Filenames are
+  fixed ASCII names:
+  `pharmamind-valuation-{today}.xlsx`,
+  `pharmamind-batches-{today}.xlsx`,
+  `pharmamind-movements-{from}_to_{to}.xlsx`, and
+  `pharmamind-products-template.xlsx`. Downloads use the `.xlsx` media type
+  and an attachment `Content-Disposition`.
+- **Import template:** `pharmamind-products-template.xlsx` has a `محصولات`
+  sheet with these 11 headers, in this order: `نام محصول`, `نام ژنریک`,
+  `بارکد`, `دسته‌بندی`, `شرکت سازنده`, `بسته‌بندی`, `واحد`, `مکان قفسه`,
+  `قیمت خرید (تومان)`, `قیمت فروش (تومان)`, `نقطه سفارش`. A second `راهنما`
+  sheet explains the fields. Only `نام محصول` is required; blank unit becomes
+  `عدد`, blank reorder point becomes `0`, and blank optional text/prices become
+  `null`.
+- **Import file checks:** the uploaded multipart field is `file`. The filename
+  must end in `.xlsx` (case-insensitive, surrounding whitespace ignored); other
+  extensions return `422`. An empty file returns `422`; files over 2 MiB
+  (2,097,152 bytes) return `413` with
+  `حجم فایل اکسل حداکثر ۲ مگابایت است.`. Before parsing XML, the upload must
+  be a readable ZIP archive with at most 500 entries and at most 20 MiB
+  (20,971,520 bytes) total uncompressed size; otherwise it is rejected as an
+  invalid workbook (`422`). Workbooks are opened read-only with
+  `data_only=True`; corrupt or unreadable files return `422`.
+- **Sheet and header rules:** the reader uses the sheet named `محصولات`, or the
+  first sheet if that name is absent. The first non-empty row is the header.
+  Headers are trimmed, internal whitespace is collapsed, Arabic/Persian
+  `ي`/`ك` are normalized to `ی`/`ک`, and ZWNJ is treated as a space. All 11
+  columns must be present exactly once, in any column order; missing, extra,
+  or duplicate columns return `422`
+  `سرستون‌های فایل با قالب ورود محصولات مطابقت ندارند. لطفاً قالب استاندارد را دانلود و استفاده کنید.`.
+  Completely blank rows are skipped. A workbook with only a header row returns
+  `422`; more than 500 non-blank product rows returns `422`
+  `حداکثر ۵۰۰ محصول در هر فایل قابل ورود است.`. Extra trailing blank header
+  cells are ignored.
+- **Import row validation:** required `name` is 2–200 characters after
+  trimming; optional text limits are `generic_name` 200, `category` 100,
+  `company` 150, `packaging` 100, `unit` 30 (default `عدد`), and
+  `shelf_location` 100. `barcode` is normalized to 4–64 digits from
+  Persian/Latin digits after removing spaces and dashes. Prices are optional
+  whole-number toman amounts from `0` to `100,000,000,000,000` (converted ×10
+  to IRR; stored maximum `10^15`); decimals, negatives, non-numeric values, and
+  booleans are rejected. `reorder_point` is an integer from `0` to `1,000,000`
+  (default `0`). Duplicate barcodes within the same file are reported on the
+  later row, and barcodes already used in the pharmacy (including by archived
+  products) are rejected. Every error is prefixed with the Persian row number
+  (`ردیف …:`), at most 20 error messages are returned, and a final line notes
+  that more errors may exist when the list was truncated.
+- **All-or-nothing import:** validation runs on every row before any product is
+  added. If any row fails, nothing is written. Valid rows are inserted in one
+  transaction as active products in the session's pharmacy; a database
+  `IntegrityError` (for example, a concurrent import using the same barcode)
+  rolls the whole import back and returns `409` with
+  `این بارکد قبلاً در این داروخانه ثبت شده است.`. Success returns
+  `201 {"imported_count": <number>}`.
+- **Isolation and safety:** alerts, valuation, movements, exports, and imports
+  are filtered by the session's `pharmacy_id`. Report outputs never include
+  `pharmacy_id` or internal user IDs; imports accept no `pharmacy_id` or
+  `is_archived` input. All `/api/v1` responses, including file downloads and
+  uploads, carry `Cache-Control: no-store`. M5 adds no database tables or
+  migration.
+
 ## Run the checks
 
 Backend tests (run from `backend`):
@@ -542,64 +716,66 @@ npm run lint
 npm run build
 ```
 
-**M4 verification results:**
+**M5 verification results:**
 
-- Backend tests: **56 passed** (29 M1 tests + 9 M2 staff tests + 9 M3 product
-  tests + 9 M4 inventory tests)
-- Alembic: the M4 migration
-  `6551c1b995d7_create_inventory_batches_and_stock_.py` is applied to both
-  databases; both are at `6551c1b995d7` (head), `alembic check` reports no
-  pending operations, and a downgrade → upgrade round-trip succeeded on the
-  isolated test database
+- Backend tests: **74 passed** (29 M1 tests + 9 M2 staff tests + 9 M3 product
+  tests + 9 M4 inventory tests + 18 M5 alert/report/export/import tests)
+- Alembic: M5 adds no migration; both databases remain at head
+  `6551c1b995d7`, `alembic check` reports no pending operations, and a
+  downgrade → upgrade round-trip on the isolated test database succeeded
 - Frontend lint: **clean**
 - Frontend production build: **succeeded**
 - Browser flow verified end to end against an isolated test database:
-  - Signed-out `/inventory` redirects to `/login`, and the inventory APIs return
-    `401`
-  - Owner registration → dashboard shows real zero inventory statistics,
-    version `0.5.0`, and the updated roadmap (M4 done, alerts/reports/Excel
-    next) → empty inventory page shows summary zeros and empty states
-  - Receipt form defaults to a Jalali expiry one year ahead, requires an active
-    product, and rejects empty fields, a past expiry date, and quantities over
-    1,000,000 without creating records
-  - Receiving a new batch normalizes Persian batch digits, shows the Jalali
-    expiry and day countdown, records a `+` receipt movement, and updates
-    summary cards (inventory value in toman, unpriced-batch caption, low-stock
-    and near-expiry counts)
-  - Receiving the same product, batch number, and expiry reuses the existing
-    batch and adds to its quantity; the same batch number with another expiry
-    shows the `409` Persian message and changes nothing
-  - Archiving a product keeps its batch listed and marked as archived, removes
-    it from the receipt selector, and rejects new receipts for it; restoring
-    makes it selectable again
-  - Counts prefill the current quantity, record negative and zero deltas, and
-    update the list and summary; adjustments reject zero, missing reason, and
-    overdraw, and record signed increases and decreases
-  - Batch search matches Persian/Latin digits, product fields, and literal `%`;
-    status tabs filter in-stock, near-expiry, expired, and all; movement history
-    tabs filter by receipt, count, and adjustment with newest entries first
-  - Owner, manager, and employee each receive receipts/counts/adjustments
-    attributed to their name and role on the movement history
-  - Inventory responses use `no-store`, omit `pharmacy_id` and internal actor
-    IDs, and expose no edit or delete routes for batches or movements
-- Role and security checks: automated tests verify that owner, manager, and
-  employee can use inventory endpoints while other pharmacy roles receive
-  `403`, signed-out requests receive `401`, and cross-origin state-changing
-  requests are rejected
-- Isolation checks: a second pharmacy sees empty inventory lists, zero summary
-  values, and `404` for another pharmacy's product or batch on receipt, count,
-  and adjustment
-- Dashboard shows live catalog and inventory statistics for every role, with a
-  link to the inventory page
-- Layout audited at desktop 1440 px and mobile 390 px / 320 px for the owner
-  inventory page (including an open action panel), manager and employee views,
-  and the dashboard: RTL direction, no horizontal overflow, and no JavaScript
-  exceptions
+  - Signed-out `/reports` redirects to `/login`; alert, report, export, and
+    template endpoints return `401` without a session
+  - Owner registration shows dashboard version `0.6.0`, the M5 roadmap step as
+    done, M6 as next, and live `گزارش‌ها` links in the sidebar and dashboard
+  - Empty `/reports` alerts show zero metrics and real empty states
+  - After receiving stock, counts, adjustments, and expiring two batches:
+    alerts show the one low-stock product and its shortage, two expired
+    batches, and two near-expiry batches with Jalali expiry dates and day
+    counts; valuation cards, rows, and totals match real quantities and toman
+    values, including unpriced products
+  - Movement report defaults to the last 30 Tehran days, displays summary
+    totals and newest-first rows, rejects a start-after-end range and a range
+    over 366 days on the client while keeping the previous report, resets to
+    30 days, and applies a single-day range
+  - Valuation, filtered batches (search plus `expired` status), movements, and
+    product template downloads all completed with the expected fixed
+    filenames; inspecting the workbooks confirmed RTL sheets, Persian headers,
+    Jalali dates, toman prices, numeric cells, summary/guide sheets, and only
+    the pharmacy's own data
+  - Import rejected no file, a `.csv` extension, a workbook with invalid rows
+    (Persian row-numbered errors, nothing created), wrong template headers, and
+    a duplicate existing barcode; a valid two-row workbook imported both
+    products with Persian/Latin digit normalization and toman ×10 prices, reset
+    the form, and refreshed alerts (the imported low-stock product appeared)
+  - Manager saw and used all four tabs, including valuation, movements, and
+    Excel controls. Employee saw only the alerts tab, the access note, and real
+    alert data; direct report/export/template API calls returned `403` with the
+    Persian access message
+  - A second pharmacy saw only its own product in alerts, valuation, movements,
+    and exported workbook bytes; no first-pharmacy product or batch names
+    leaked
+- Role and security checks: automated tests verify owner/manager access to all
+  report endpoints, employee access to alerts only, `403` for employees and
+  other pharmacy roles on reports/exports/imports, `401` when signed out,
+  cross-origin state-change rejection, and two-pharmacy isolation across
+  alerts, reports, workbook contents, and imports
+- Layout audited at desktop 1440 px and mobile 390 px / 320 px across all four
+  tabs and the owner, manager, and employee roles: RTL direction, no
+  horizontal page overflow, no form controls overflowing the viewport, and no
+  JavaScript exceptions
+- Import hardening checks in tests and browser flow verify wrong extension,
+  empty, oversized, corrupt, non-workbook, template-mismatched, over-500-row,
+  duplicate-in-file, duplicate-in-pharmacy, archive-entry-limit, and
+  uncompressed-size-limit rejection, formula-safe string cells, field
+  boundaries, and the 20-error truncation notice
 
-The M1 authentication, M2 staff, and M3 product tests remain in the same
-56-test suite. The browser verification used the isolated test database, which
-was cleaned afterwards; the development database remains empty at the current
-migration.
+The M1 authentication, M2 staff, M3 product, and M4 inventory tests remain in
+the same 74-test suite. The browser verification used the isolated test
+database, which was cleaned afterwards; the development database remains empty
+at the current migration.
 
 The headless-browser script used for the manual verification is a temporary
 testing aid, not part of the application. The committed automated tests are the
@@ -633,7 +809,7 @@ Three migrations exist under `backend/alembic/versions/`:
   `stock_movements` table (type/delta/resulting-quantity checks, foreign keys,
   and query indexes)
 
-M2 did not change the schema. M4's migration has been applied, and both
+M2 and M5 did not change the schema. M4's migration has been applied, and both
 databases are at revision `6551c1b995d7` (head).
 
 Whenever database models are added or changed in later milestones, create and
@@ -662,11 +838,13 @@ Review every generated migration before applying it.
 - **M4 — Inventory (done):** batches, expiry dates, stock receiving, counts,
   adjustments, append-only movement history, live inventory summary, and
   role-aware inventory page.
-- **M5 — Alerts, reports, and Excel export (next):** actionable stock and expiry
-  alerts, inventory reports, and validated Excel export/import.
-- **M6 — AI analytics and marketplace (planned):** AI-powered inventory
-  analysis, supplier management, the B2B marketplace, customer loyalty, and
-  authorized external integrations.
+- **M5 — Alerts, reports, and Excel export/import (done):** low-stock, expired,
+  and near-expiry alerts; valuation and movement reports; RTL Persian Excel
+  workbooks; product import template and validated all-or-nothing product
+  import; role-aware `/reports` page.
+- **M6 — AI analytics and marketplace (next):** AI-powered inventory analysis,
+  supplier management, the B2B marketplace, customer loyalty, and authorized
+  external integrations.
 - **Hardening and release:** security review, broader tests, deployment
   documentation, and pagination/performance work for larger data sets.
 

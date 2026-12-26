@@ -25,7 +25,7 @@ import { roleLabels } from '../lib/labels'
 import BrandMark from './BrandMark'
 import FormAlert from './FormAlert'
 
-type ActivePage = 'dashboard' | 'staff' | 'products' | 'inventory'
+type ActivePage = 'dashboard' | 'staff' | 'products' | 'inventory' | 'reports'
 
 type NavEntry = {
   label: string
@@ -41,7 +41,7 @@ const workspaceNav: NavEntry[] = [
   { label: 'محصولات', icon: Package, to: '/products', page: 'products' },
   { label: 'موجودی و انبار', icon: Boxes, to: '/inventory', page: 'inventory' },
   { label: 'خرید و تأمین', icon: ShoppingCart, badge: 'به‌زودی' },
-  { label: 'گزارش‌ها', icon: BarChart3, badge: 'به‌زودی' },
+  { label: 'گزارش‌ها', icon: BarChart3, to: '/reports', page: 'reports' },
 ]
 
 const managementNav: NavEntry[] = [
@@ -170,6 +170,7 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
     staff: 'کاربران و دسترسی‌ها',
     products: 'کاتالوگ محصولات',
     inventory: 'موجودی و انبار',
+    reports: 'هشدارها و گزارش‌ها',
   }
   const pageTitle = pageTitles[activePage]
 
@@ -223,7 +224,7 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
               <p className="text-xs font-bold text-slate-700">گام بعدی</p>
             </div>
             <p className="mt-2.5 text-xs leading-5 text-slate-500">
-              گزارش‌ها و خروجی اکسل در مرحله بعد به سامانه اضافه می‌شود.
+              تحلیل هوشمند موجودی و مدیریت تأمین‌کنندگان در مرحله بعد به سامانه اضافه می‌شود.
             </p>
           </div>
           <p className="mt-3 text-center text-[10px] text-slate-400">

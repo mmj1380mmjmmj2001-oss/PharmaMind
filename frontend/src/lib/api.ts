@@ -154,6 +154,98 @@ export type InventorySummary = {
   near_expiry_days: number
 }
 
+export type LowStockAlert = {
+  product_id: string
+  product_name: string
+  product_generic_name: string | null
+  product_unit: string
+  sellable_quantity: number
+  reorder_point: number
+  shortage: number
+}
+
+export type BatchAlert = {
+  batch_id: string
+  product_id: string
+  product_name: string
+  product_generic_name: string | null
+  product_unit: string
+  product_is_archived: boolean
+  batch_number: string
+  expiry_date: string
+  quantity_on_hand: number
+  days_until_expiry: number
+}
+
+export type InventoryAlerts = {
+  generated_for_date: string
+  near_expiry_days: number
+  low_stock: LowStockAlert[]
+  expired: BatchAlert[]
+  near_expiry: BatchAlert[]
+}
+
+export type ValuationRow = {
+  product_id: string
+  product_name: string
+  product_generic_name: string | null
+  product_unit: string
+  product_is_archived: boolean
+  purchase_price_irr: number | null
+  total_quantity: number
+  sellable_quantity: number
+  expired_quantity: number
+  near_expiry_quantity: number
+  inventory_value_irr: number | null
+}
+
+export type ValuationTotals = {
+  product_count: number
+  total_quantity: number
+  sellable_quantity: number
+  expired_quantity: number
+  near_expiry_quantity: number
+  inventory_value_irr: number
+  unpriced_products: number
+}
+
+export type InventoryValuationReport = {
+  generated_for_date: string
+  near_expiry_days: number
+  rows: ValuationRow[]
+  totals: ValuationTotals
+}
+
+export type MovementReportSummary = {
+  movement_count: number
+  receipt_quantity: number
+  count_net_delta: number
+  adjustment_net_delta: number
+  net_delta: number
+}
+
+export type MovementReportParams = {
+  from_date?: string
+  to_date?: string
+}
+
+export type StockMovementReport = {
+  from_date: string
+  to_date: string
+  rows: StockMovement[]
+  summary: MovementReportSummary
+}
+
+export type BatchExportParams = {
+  search?: string
+  status?: BatchFilter
+  product_id?: string
+}
+
+export type ProductImportResult = {
+  imported_count: number
+}
+
 export type InventoryBatchListParams = {
   search?: string
   status?: BatchFilter
@@ -230,14 +322,11 @@ function messageForStatus(status: number): string {
 }
 
 async function readErrorMessage(response: Response): Promise<string> {
-  // Validation errors contain internal field messages, so use the clear
-  // Persian default instead of exposing those details.
-  if (response.status === 422) {
-    return messageForStatus(422)
-  }
-
   try {
     const body = (await response.json()) as ApiErrorBody
+    // Server-authored Persian messages (import validation, report range)
+    // arrive as a string detail. FastAPI field validation errors arrive as an
+    // array and stay hidden behind the generic Persian 422 message below.
     if (typeof body.detail === 'string' && body.detail.trim()) {
       return body.detail
     }
@@ -251,12 +340,13 @@ async function readErrorMessage(response: Response): Promise<string> {
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PATCH'
   body?: unknown
+  formData?: FormData
   signal?: AbortSignal
 }
 
 async function request<T>(
   path: string,
-  { method = 'GET', body, signal }: RequestOptions = {},
+  { method = 'GET', body, formData, signal }: RequestOptions = {},
 ): Promise<T> {
   let response: Response
   try {
@@ -267,7 +357,12 @@ async function request<T>(
         Accept: 'application/json',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body:
+        formData !== undefined
+          ? formData
+          : body === undefined
+            ? undefined
+            : JSON.stringify(body),
       signal,
     })
   } catch (error) {
@@ -289,6 +384,74 @@ async function request<T>(
   }
 
   return (await response.json()) as T
+}
+
+function filenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) {
+    return fallback
+  }
+  const match = /filename="?([^";]+)"?/i.exec(header)
+  return match?.[1]?.trim() || fallback
+}
+
+/**
+ * Download a binary report through fetch so the HttpOnly session cookie is
+ * sent and Persian error messages can still be displayed on failure.
+ */
+async function downloadFile(
+  path: string,
+  fallbackFilename: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
+      headers: { Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error
+    }
+    throw new ApiError(
+      0,
+      'ارتباط با سرور برقرار نشد. لطفاً اتصال شبکه و اجرای سرویس API را بررسی کنید.',
+    )
+  }
+
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorMessage(response))
+  }
+
+  const blob = await response.blob()
+  const filename = filenameFromDisposition(
+    response.headers.get('content-disposition'),
+    fallbackFilename,
+  )
+  const url = URL.createObjectURL(blob)
+  try {
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.rel = 'noopener'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function reportQuery(params: MovementReportParams): string {
+  const query = new URLSearchParams()
+  if (params.from_date) {
+    query.set('from_date', params.from_date)
+  }
+  if (params.to_date) {
+    query.set('to_date', params.to_date)
+  }
+  return query.size > 0 ? `?${query.toString()}` : ''
 }
 
 export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
@@ -421,4 +584,73 @@ export function listStockMovements(
 
 export function getInventorySummary(signal?: AbortSignal): Promise<InventorySummary> {
   return request<InventorySummary>('/inventory/summary', { signal })
+}
+
+export function getInventoryAlerts(signal?: AbortSignal): Promise<InventoryAlerts> {
+  return request<InventoryAlerts>('/inventory/alerts', { signal })
+}
+
+export function getValuationReport(signal?: AbortSignal): Promise<InventoryValuationReport> {
+  return request<InventoryValuationReport>('/reports/valuation', { signal })
+}
+
+export function getMovementReport(
+  params: MovementReportParams = {},
+  signal?: AbortSignal,
+): Promise<StockMovementReport> {
+  return request<StockMovementReport>(`/reports/movements${reportQuery(params)}`, { signal })
+}
+
+export function downloadValuationExcel(signal?: AbortSignal): Promise<void> {
+  return downloadFile('/reports/export/valuation.xlsx', 'pharmamind-valuation.xlsx', signal)
+}
+
+export function downloadBatchesExcel(
+  params: BatchExportParams = {},
+  signal?: AbortSignal,
+): Promise<void> {
+  const query = new URLSearchParams()
+  if (params.search?.trim()) {
+    query.set('search', params.search.trim())
+  }
+  if (params.status) {
+    query.set('status', params.status)
+  }
+  if (params.product_id) {
+    query.set('product_id', params.product_id)
+  }
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return downloadFile(`/reports/export/batches.xlsx${suffix}`, 'pharmamind-batches.xlsx', signal)
+}
+
+export function downloadMovementsExcel(
+  params: MovementReportParams = {},
+  signal?: AbortSignal,
+): Promise<void> {
+  return downloadFile(
+    `/reports/export/movements.xlsx${reportQuery(params)}`,
+    'pharmamind-movements.xlsx',
+    signal,
+  )
+}
+
+export function downloadProductImportTemplate(signal?: AbortSignal): Promise<void> {
+  return downloadFile(
+    '/reports/import/products/template.xlsx',
+    'pharmamind-products-template.xlsx',
+    signal,
+  )
+}
+
+export function importProducts(
+  file: File,
+  signal?: AbortSignal,
+): Promise<ProductImportResult> {
+  const formData = new FormData()
+  formData.append('file', file, file.name)
+  return request<ProductImportResult>('/reports/import/products', {
+    method: 'POST',
+    formData,
+    signal,
+  })
 }

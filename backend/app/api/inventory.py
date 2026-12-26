@@ -19,7 +19,8 @@ from app.schemas.inventory import (
     ReceiptRequest,
     StockMovementOut,
 )
-from app.services import inventory_service
+from app.schemas.reports import InventoryAlertsOut
+from app.services import inventory_service, report_service
 from app.services.auth_service import AuthContext
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
@@ -97,6 +98,18 @@ def list_batches(
         product_id=product_id,
     )
     return [inventory_service.batch_out(batch, today) for batch in batches]
+
+
+@router.get(
+    "/alerts",
+    response_model=InventoryAlertsOut,
+    summary="Low-stock, expired, and near-expiry alerts",
+)
+def inventory_alerts(
+    auth: InventoryAuth,
+    db: Session = Depends(get_db),
+) -> InventoryAlertsOut:
+    return report_service.inventory_alerts(db, _pharmacy_id(auth))
 
 
 @router.post(

@@ -60,3 +60,7 @@ ProductEditorAuth = Annotated[
 ]
 # All pharmacy staff can view stock and perform audited stock operations.
 InventoryAuth = ProductViewerAuth
+# Reports, Excel exports, and validated product import are owner/manager only.
+ReportAuth = Annotated[
+    AuthContext, Depends(require_roles(UserRole.OWNER, UserRole.MANAGER))
+]

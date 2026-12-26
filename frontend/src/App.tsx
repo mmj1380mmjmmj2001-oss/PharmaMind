@@ -6,6 +6,7 @@ import InventoryPage from './pages/InventoryPage'
 import LoginPage from './pages/LoginPage'
 import ProductsPage from './pages/ProductsPage'
 import RegisterPage from './pages/RegisterPage'
+import ReportsPage from './pages/ReportsPage'
 import StaffPage from './pages/StaffPage'
 
 export default function App() {
@@ -20,6 +21,7 @@ export default function App() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/products" element={<ProductsPage />} />
         <Route path="/inventory" element={<InventoryPage />} />
+        <Route path="/reports" element={<ReportsPage />} />
         <Route element={<RequireOwner />}>
           <Route path="/staff" element={<StaffPage />} />
         </Route>

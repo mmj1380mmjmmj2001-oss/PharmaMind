@@ -10,6 +10,7 @@ from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.api.inventory import router as inventory_router
 from app.api.products import router as products_router
+from app.api.reports import router as reports_router
 from app.api.staff import router as staff_router
 from app.core.config import get_settings
 from app.core.database import engine
@@ -32,10 +33,11 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         description=(
             "AI-powered pharmacy management platform. "
-            "M4 includes pharmacy registration, secure sessions, staff accounts, "
-            "role-based access control, a tenant-isolated product catalog, and "
+            "M5 includes pharmacy registration, secure sessions, staff accounts, "
+            "role-based access control, a tenant-isolated product catalog, "
             "inventory batches with expiry tracking, receiving, counts, "
-            "adjustments, and append-only movement history."
+            "adjustments, append-only movement history, actionable alerts, "
+            "inventory reports, Excel exports, and validated Excel product import."
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -69,6 +71,7 @@ def create_app() -> FastAPI:
     application.include_router(staff_router, prefix=settings.api_v1_prefix)
     application.include_router(products_router, prefix=settings.api_v1_prefix)
     application.include_router(inventory_router, prefix=settings.api_v1_prefix)
+    application.include_router(reports_router, prefix=settings.api_v1_prefix)
     return application
 
 
