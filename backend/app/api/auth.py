@@ -12,6 +12,16 @@ from app.services import auth_service
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _client_ip(request: Request) -> str:
+    """Return the peer address used for rate limiting.
+
+    Uvicorn's --proxy-headers option maps trusted reverse-proxy addresses to
+    this value; the application never trusts raw X-Forwarded-For headers.
+    """
+
+    return request.client.host if request.client else "unknown"
+
+
 def _set_session_cookie(response: Response, raw_token: str) -> None:
     """Attach the HttpOnly session cookie to a response."""
 
@@ -48,11 +58,12 @@ def _clear_session_cookie(response: Response) -> None:
 )
 def register(
     payload: RegisterRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ) -> UserOut:
     try:
-        user, raw_token = auth_service.register_pharmacy(db, payload)
+        user, raw_token = auth_service.register_pharmacy(db, payload, _client_ip(request))
     except auth_service.MobileAlreadyRegisteredError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -66,11 +77,12 @@ def register(
 @router.post("/login", response_model=UserOut, summary="Log in with mobile number and password")
 def login(
     payload: LoginRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ) -> UserOut:
     try:
-        user, raw_token = auth_service.authenticate_user(db, payload)
+        user, raw_token = auth_service.authenticate_user(db, payload, _client_ip(request))
     except auth_service.InvalidCredentialsError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

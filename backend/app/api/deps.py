@@ -68,13 +68,15 @@ ReportAuth = Annotated[
 
 
 def get_integration_auth(
+    request: Request,
     authorization: Annotated[str | None, Header()] = None,
     db: Session = Depends(get_db),
 ) -> IntegrationApiKey:
     """Resolve an external integration key from `Authorization: Bearer`."""
 
+    client_ip = request.client.host if request.client else "unknown"
     try:
-        return integration_service.authenticate_api_key(db, authorization)
+        return integration_service.authenticate_api_key(db, authorization, client_ip)
     except integration_service.InvalidApiKeyError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

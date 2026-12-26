@@ -13,12 +13,14 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import get_settings
 from app.core.growth import (
     API_KEY_PREFIX_DISPLAY_LENGTH,
     API_KEY_SCOPES,
     API_KEY_TOKEN_PREFIX,
     MAX_ACTIVE_API_KEYS_PER_PHARMACY,
 )
+from app.core.rate_limit import enforce_limit
 from app.models import IntegrationApiKey, User
 from app.schemas.integrations import ApiKeyCreateOut, ApiKeyCreateRequest, ApiKeyOut
 
@@ -142,8 +144,23 @@ def revoke_api_key(db: Session, pharmacy_id: UUID, key_id: UUID) -> ApiKeyOut:
     return api_key_out(row)
 
 
-def authenticate_api_key(db: Session, authorization: str | None) -> IntegrationApiKey:
+def authenticate_api_key(
+    db: Session, authorization: str | None, client_ip: str = "unknown"
+) -> IntegrationApiKey:
     """Resolve a Bearer API key, update last_used_at, and reject revoked keys."""
+
+    settings = get_settings()
+    enabled = settings.rate_limit_enabled
+    window_seconds = settings.rate_limit_integration_window_seconds
+    # Per-IP limit runs first so invalid-token guessing is throttled too.
+    enforce_limit(
+        db,
+        scope="integration-ip",
+        identifier=client_ip,
+        limit=settings.rate_limit_integration_per_ip,
+        window_seconds=window_seconds,
+        enabled=enabled,
+    )
 
     if not authorization:
         raise InvalidApiKeyError
@@ -162,6 +179,15 @@ def authenticate_api_key(db: Session, authorization: str | None) -> IntegrationA
     )
     if row is None:
         raise InvalidApiKeyError
+
+    enforce_limit(
+        db,
+        scope="integration-key",
+        identifier=str(row.id),
+        limit=settings.rate_limit_integration_per_key,
+        window_seconds=window_seconds,
+        enabled=enabled,
+    )
 
     row.last_used_at = datetime.now(UTC)
     db.commit()

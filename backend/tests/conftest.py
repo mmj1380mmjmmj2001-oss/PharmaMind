@@ -57,10 +57,11 @@ def _clear_all_tables() -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE TABLE loyalty_transactions, marketplace_inquiries, "
-                "marketplace_listings, integration_api_keys, customers, suppliers, "
-                "stock_movements, inventory_batches, user_sessions, users, products, "
-                "pharmacies RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE rate_limit_buckets, loyalty_transactions, "
+                "marketplace_inquiries, marketplace_listings, "
+                "integration_api_keys, customers, suppliers, stock_movements, "
+                "inventory_batches, user_sessions, users, products, pharmacies "
+                "RESTART IDENTITY CASCADE"
             )
         )
 

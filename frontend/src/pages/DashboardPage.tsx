@@ -38,7 +38,13 @@ import { roleLabels } from '../lib/labels'
 
 type ConnectionStatus = 'checking' | 'online' | 'offline'
 
-const nextSteps = [
+type RoadmapStep = {
+  title: string
+  description: string
+  state: 'done' | 'next'
+}
+
+const nextSteps: RoadmapStep[] = [
   {
     title: 'زیرساخت و اسکلت پروژه',
     description: 'API، پایگاه داده و رابط فارسی آماده شدند.',
@@ -76,8 +82,9 @@ const nextSteps = [
   },
   {
     title: 'مقاوم‌سازی و انتشار',
-    description: 'بازبینی امنیتی، آزمون‌های پایانی و آماده‌سازی نسخه انتشار.',
-    state: 'next' as const,
+    description:
+      'محدودسازی نرخ درخواست‌ها، سخت‌سازی امنیتی، آزمون‌های پایانی و راهنمای استقرار نسخه پایدار.',
+    state: 'done' as const,
   },
 ]
 
@@ -616,7 +623,7 @@ export default function DashboardPage() {
           <div>
             <h3 className="text-base font-extrabold text-slate-900">مسیر ساخت محصول</h3>
             <p className="mt-1 text-xs leading-5 text-slate-500">
-              هر مرحله پس از تأیید شما آغاز می‌شود.
+              همه مراحل نسخه پایدار تکمیل شده‌اند.
             </p>
           </div>
 

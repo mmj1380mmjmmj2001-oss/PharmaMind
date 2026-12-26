@@ -1,11 +1,13 @@
 # PharmaMind AI — Architecture
 
 This document explains how the system is organized and why, using plain
-language. It describes what exists after **M6** (the product catalog, inventory
-batches and movement history, alerts and reports, RTL Persian Excel
+language. It describes the stable MVP after **M7** (the product catalog,
+inventory batches and movement history, alerts and reports, RTL Persian Excel
 export/import, deterministic inventory analysis, supplier directory, customer
-loyalty ledger, B2B marketplace, and revocable read-only integration keys) and
-the guardrails future milestones must follow.
+loyalty ledger, B2B marketplace, revocable read-only integration keys, and
+production hardening with PostgreSQL-backed rate limiting and deployment
+guidance) and the guardrails future work must follow. For production setup see
+[`deployment.md`](deployment.md).
 
 ## 1. The big picture
 
@@ -24,10 +26,12 @@ the guardrails future milestones must follow.
 │                                                              │
 │  api/       receive requests, validate input, set cookies     │
 │  services/  business rules, hashing, sessions, tenant rules   │
-│             reports, Excel, deterministic analysis, growth    │
+│             reports, Excel, deterministic analysis, growth,   │
+│             rate-limit enforcement                            │
 │  models/    SQLAlchemy table definitions                      │
 │  schemas/   Pydantic request/response shapes                  │
-│  core/      settings, database engine, phone, Jalali, limits  │
+│  core/      settings, database engine, phone, Jalali, limits, │
+│             rate-limit buckets, request/response hardening    │
 └───────────────────────────┬─────────────────────────────────┘
                             │ SQL through SQLAlchemy
                             ▼
@@ -40,6 +44,7 @@ the guardrails future milestones must follow.
 │      ├──< customers ──< loyalty_transactions                  │
 │      ├──< marketplace_listings ──< marketplace_inquiries      │
 │      └──< integration_api_keys                                │
+│  rate_limit_buckets (global hashed counters, not tenant data) │
 │  pharmamind       development data                            │
 │  pharmamind_test  automated tests only                        │
 └─────────────────────────────────────────────────────────────┘
@@ -86,7 +91,7 @@ Rules for current and future milestones:
 
 The `users.role` column reserves the full role list:
 
-| Role | Scope | Status after M6 |
+| Role | Scope | Status after M7 |
 |---|---|---|
 | `super_admin` | Internal platform operator; `pharmacy_id` must be `NULL` | Enum reserved; secure operator provisioning not built yet |
 | `owner` | Full access to their pharmacy | Created automatically by public registration; manages staff, catalog, inventory, reports, exports/imports, integrations, suppliers, customers, and marketplace listings/inquiries |
@@ -109,6 +114,10 @@ M6 owner-only key management uses `OwnerAuth`; supplier writes reuse
 `ProductEditorAuth`; customer/loyalty endpoints use `InventoryAuth`; inventory
 analysis uses `ReportAuth`; marketplace browsing uses `InventoryAuth`; and
 listing/inquiry management uses `ReportAuth`.
+
+M7 adds global abuse protection without changing the role split. Login,
+registration, and integration feed requests consume PostgreSQL-backed
+fixed-window buckets before the route handler runs; details are in section 11.
 
 ### Staff accounts and owner-only management (implemented in M2)
 
@@ -459,8 +468,12 @@ missing, malformed, unknown, or revoked keys return `401`
 `GET /api/v1/integrations/feed/alerts` reuses the M5 alert calculation and
 `GET /api/v1/integrations/feed/inventory-analysis` reuses the M6 deterministic
 analysis, both scoped to the key's pharmacy; successful calls update
-`last_used_at`. Keys have no write access and no rate limiting yet (planned for
-hardening).
+`last_used_at`. Keys have no write access. M7 adds PostgreSQL-backed rate limits
+for both feeds: 120 requests per minute per client IP (checked before key
+lookup, so invalid-token guessing is throttled) and 120 per minute per key
+(checked after authentication, before `last_used_at` is updated). Exceeding a
+limit returns `429` with `Retry-After` instead of `200`/`401`; key management
+endpoints remain protected by the owner session.
 
 ## 4. Authentication and sessions (implemented in M1)
 
@@ -499,7 +512,8 @@ used for storage, uniqueness checks, login, and display.
 
 `POST /api/v1/auth/register`:
 
-1. Validate input and normalize the mobile number.
+1. Validate input, normalize the mobile number, and consume one unit from the
+   `register-ip` rate-limit bucket (default 10 per hour per client IP).
 2. Reject with `409 Conflict` if the mobile number already exists, including
    when typed in a different format.
 3. Hash the password.
@@ -512,13 +526,19 @@ used for storage, uniqueness checks, login, and display.
 
 `POST /api/v1/auth/login`:
 
-1. Normalize the mobile number and look up the user.
-2. If the user does not exist, verify the supplied password against a dummy
+1. Consume the per-IP login request bucket (default 60 per 15 minutes).
+2. Normalize the mobile number, consume the per-mobile failed-login bucket
+   (default 10 per 15 minutes), and look up the user. When the bucket is
+   already exhausted the request returns `429` before the expensive password
+   check.
+3. If the user does not exist, verify the supplied password against a dummy
    Argon2id hash so unknown numbers take comparable time.
-3. If the password is wrong or the account is inactive, return the same generic
-   `401` message: `شماره موبایل یا رمز عبور نادرست است.`
-4. On success, optionally re-hash, update `last_login_at`, create a new session
-   row, set the cookie, and return the user.
+4. If the password is wrong or the account is inactive, return the same generic
+   `401` message: `شماره موبایل یا رمز عبور نادرست است.` The attempt stays
+   counted in the mobile bucket.
+5. On success, clear the mobile bucket so only failures consume its allowance,
+   optionally re-hash, update `last_login_at`, create a new session row, set
+   the cookie, and return the user.
 
 ### Session tokens and cookies
 
@@ -553,15 +573,23 @@ used for storage, uniqueness checks, login, and display.
 - All `/api/v1` responses include `Cache-Control: no-store`, so authenticated
   data and user-specific responses are not cached.
 - Responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-  and `Referrer-Policy: no-referrer`.
-- In production, set `ALLOWED_ORIGINS` to the real HTTPS origin and run behind
-  HTTPS. `APP_ENV=production` makes the session cookie `Secure`.
+  `Referrer-Policy: no-referrer`, and `Permissions-Policy: camera=(),
+  microphone=(), geolocation=()`. In production, responses also include
+  `Strict-Transport-Security: max-age=31536000`.
+- A middleware cap rejects requests whose `Content-Length` exceeds
+  `MAX_REQUEST_BODY_BYTES` (default 4 MB) with `413` and the Persian message
+  `حجم درخواست بیش از حد مجاز است.` before routing. The Excel import upload
+  keeps its own 2 MiB file-size check.
+- In production, set `ALLOWED_ORIGINS` to the real HTTPS origin (or leave it
+  empty for same-origin deployments) and run behind HTTPS. `APP_ENV=production`
+  makes the session cookie `Secure`; `validate_production_settings` refuses to
+  start the API when any configured origin is not `https://`.
 
 ### Planning notes
 
-Login rate limiting / lockout, password reset, mobile ownership verification
-(SMS OTP), and two-factor authentication are not part of M1. Rate limiting is
-part of production hardening; the other features should be added only when
+Login and registration rate limiting / lockout are implemented in M7 (see
+section 11). Password reset, mobile ownership verification (SMS OTP), and
+two-factor authentication are not built yet; they should be added only when
 their requirements are defined. Any future password reset must use
 single-use, expiring, hashed tokens and must not reveal whether an account
 exists.
@@ -614,7 +642,7 @@ exists.
   accept Persian/Latin digits and numeric cells, and exported dates/numbers are
   formatted with Persian digits.
 
-### Product, inventory, report, and growth data (M3–M6)
+### Product, inventory, report, and growth data (M3–M7)
 
 ```text
 pharmacies ──< users
@@ -686,6 +714,14 @@ pharmacies ──< users
   marketplace price ceiling `10^15` and quantity `1,000,000`, analysis window
   `7–180` days (default `30`), key prefix/length, key scopes, and 10 active keys
   per pharmacy.
+- M7 adds one global, non-tenant table:
+  - `rate_limit_buckets`: primary key `key` (for example
+    `login-mobile:<32 hex chars>` containing a SHA-256 prefix of the identifier,
+    never the raw IP/mobile/key ID), `window_started_at`, `expires_at`,
+    `request_count` (check constraint `>= 1`), and an index on `expires_at`.
+    Rows are updated atomically with `INSERT … ON CONFLICT DO UPDATE`; an
+    expired row restarts the window. Expired rows are deleted opportunistically
+    (at most every five minutes). See section 11.
 
 ## 6. AI guardrails (implemented in M6 analysis; rules for future models)
 
@@ -706,7 +742,7 @@ external LLM. When language-model or forecasting features are added later:
    explicitly `seller_reported` and unverified.
 5. The assistant refuses patient diagnosis, prescribing, or treatment advice.
 
-## 7. Frontend structure after M6
+## 7. Frontend structure after M7
 
 - `src/main.tsx` — wraps the app in `BrowserRouter` and `AuthProvider`.
 - `src/App.tsx` — routes:
@@ -748,8 +784,8 @@ external LLM. When language-model or forecasting features are added later:
   and role-aware navigation. «محصولات», «موجودی و انبار», «تحلیل هوشمند»,
   «بازارگاه», and «گزارش‌ها» are live for every signed-in user; the pages adapt
   their tabs/actions to the role, staff management appears only for owners, and
-  settings remains marked as coming soon. The sidebar footer names hardening and
-  release as the next milestone. Hiding links is convenience only; the API
+  settings remains marked as coming soon. The sidebar footer says the stable
+  release is ready to deploy. Hiding links is convenience only; the API
   enforces permissions.
 - `src/pages/DashboardPage.tsx` — protected workspace dashboard:
   - Real account details from the authenticated session
@@ -761,8 +797,8 @@ external LLM. When language-model or forecasting features are added later:
   - Role-aware catalog and inventory call-to-action buttons, reports,
     intelligence, and marketplace links for every signed-in staff role, plus
     owner staff-management call-to-action
-  - Updated milestone roadmap (M6 done, hardening/release next) and version
-    `0.7.0` from the shared app info module
+  - Completed milestone roadmap (all eight M0–M7 steps marked done) and version
+    `0.8.0` from the shared app info module
 - `src/pages/StaffPage.tsx` — owner-only staff management:
   - Real summary counts for users, managers, employees, and inactive accounts
   - Form to create a manager or employee with inline validation, confirm
@@ -879,7 +915,8 @@ external LLM. When language-model or forecasting features are added later:
   `updateMarketplaceListing`, `listInquiries`, `createInquiry`, `updateInquiry`,
   `listIntegrationApiKeys`, `createIntegrationApiKey`, and
   `revokeIntegrationApiKey`.
-- `src/lib/app-info.ts` — shared application version displayed in the UI.
+- `src/lib/app-info.ts` — shared application version (`0.8.0`) displayed in the
+  UI.
 - `src/lib/format.ts` — Persian/Latin digit conversion, Iranian mobile
   normalization and display formatting, Jalali↔Gregorian conversion helpers
   and Jalali date formatting, toman↔IRR conversion and formatting, signed
@@ -895,15 +932,19 @@ All layout uses logical CSS properties and RTL-native flex/grid. The Vazirmatn
 font is bundled locally through `@fontsource-variable/vazirmatn`; the app does
 not depend on an external font CDN.
 
-## 8. Backend structure after M6
+## 8. Backend structure after M7
 
-- `app/main.py` — creates the FastAPI app, registers health, auth, staff,
-  products, inventory, reports, suppliers, customers, marketplace,
-  intelligence, and integrations routers, and applies origin checking and
-  security headers.
+- `app/main.py` — calls `validate_production_settings` at startup, creates the
+  FastAPI app, registers health, auth, staff, products, inventory, reports,
+  suppliers, customers, marketplace, intelligence, and integrations routers,
+  maps `RateLimitExceeded` to `429` with `Retry-After` and rate-limit headers,
+  applies origin checking, the `Content-Length` request body cap (`413`), and
+  security headers (including `Permissions-Policy` and production HSTS).
 - `app/core/config.py` — Pydantic settings loaded from environment and
-  `backend/.env`: `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_ENV`,
-  `APP_VERSION`, session cookie settings, and `ALLOWED_ORIGINS`.
+  `backend/.env`: `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_ENV`, `APP_VERSION`,
+  session cookie settings, `ALLOWED_ORIGINS`, M7 `RATE_LIMIT_*` settings, and
+  `MAX_REQUEST_BODY_BYTES`. `validate_production_settings` rejects non-`https://`
+  allowed origins when `APP_ENV=production`.
 - `app/core/database.py` — SQLAlchemy engine, `SessionLocal`, `Base`, `get_db`.
 - `app/core/inventory.py` — shared stock constant `MAX_STOCK_QUANTITY`
   (1,000,000) and `NEAR_EXPIRY_DAYS` (90).
@@ -918,6 +959,10 @@ not depend on an external font CDN.
   import column definitions.
 - `app/core/security.py` — Argon2id password helpers, shared password policy
   validation, and session-token helpers.
+- `app/core/rate_limit.py` — M7 fixed-window limiter: SHA-256 bucket keys,
+  atomic PostgreSQL upsert/count (`consume_limit` / `enforce_limit`),
+  `RateLimitExceeded` (limit, retry-after, reset time), opportunistic expired
+  row cleanup, and `clear_bucket` for successful-login resets.
 - `app/core/phone.py` — Iranian mobile normalization.
 - `app/core/text.py` — Persian/Arabic-to-Latin digit normalization and
   digits-only barcode validation.
@@ -925,7 +970,7 @@ not depend on an external font CDN.
   `InventoryBatch`, `StockMovement`, `MovementType`, plus M6 `Supplier`,
   `Customer`, `LoyaltyTransaction`, `LoyaltyTransactionType`,
   `MarketplaceListing`, `MarketplaceInquiry`, `ListingStatus`, `InquiryStatus`,
-  and `IntegrationApiKey`.
+  `IntegrationApiKey`, and M7 `RateLimitBucket`.
 - `app/schemas/auth.py` — `RegisterRequest`, `LoginRequest`, `UserOut`,
   `PharmacyOut`. `created_at` is always serialized in UTC.
 - `app/schemas/staff.py` — `StaffCreateRequest` and `StaffUpdateRequest` with
@@ -955,7 +1000,9 @@ not depend on an external font CDN.
 - `app/schemas/integrations.py` — API key create request, safe metadata output,
   and one-time secret creation response.
 - `app/services/auth_service.py` — registration, authentication, session
-  resolution, revocation, and expected auth errors.
+  resolution, revocation, expected auth errors, and M7 register/login rate-limit
+  enforcement (per-IP register, per-IP login, per-mobile failed logins cleared on
+  success).
 - `app/services/staff_service.py` — tenant-scoped listing, creation, and
   updates; role change and session revocation rules.
 - `app/services/product_service.py` — tenant-scoped catalog listing, search,
@@ -987,9 +1034,10 @@ not depend on an external font CDN.
   inquiry creation/visibility/state transitions, and marketplace error types.
 - `app/services/integration_service.py` — `pmk_` token generation, SHA-256
   hashing, prefix display, active-key limit, idempotent revocation, Bearer key
-  authentication, and `last_used_at` updates.
-- `app/api/auth.py` — thin routes for register/login/logout/me and cookie
-  helpers.
+  authentication, `last_used_at` updates, and M7 per-IP/per-key feed rate
+  limits.
+- `app/api/auth.py` — thin routes for register/login/logout/me, session cookie
+  helpers, and passing the client IP for M7 rate limiting.
 - `app/api/staff.py` — thin owner-only routes for `/staff`; converts expected
   service errors into clear Persian `403`, `404`, and `409` responses.
 - `app/api/products.py` — thin routes for `/products`; derives `pharmacy_id`
@@ -1019,7 +1067,8 @@ not depend on an external font CDN.
 - `app/api/deps.py` — `CurrentAuth`, `require_roles(...)`, `OwnerAuth`,
   `ProductViewerAuth`, `ProductEditorAuth`, `InventoryAuth`, `ReportAuth`
   (owner or manager), and `IntegrationAuth` (M6 Bearer key resolution with
-  `401` and `WWW-Authenticate: Bearer`).
+  `401` and `WWW-Authenticate: Bearer`; M7 passes the client IP for feed rate
+  limiting).
 - `app/api/health.py` — `/api/v1/health` and `/api/v1/ready`.
 - `alembic/` — migration environment using the same settings, with migrations
   for M1 (`de3aba9328f2`, three tables), M3 (`2788b5811f34`, `products` plus
@@ -1027,17 +1076,20 @@ not depend on an external font CDN.
   `stock_movements` with constraints and indexes), and M6 (`f61989758ae9`,
   `suppliers`, `customers`, `loyalty_transactions`, `marketplace_listings`,
   `marketplace_inquiries`, and `integration_api_keys` with constraints,
-  unique keys, and indexes). M2 and M5 required no schema change.
+  unique keys, and indexes), and M7 (`0f7ac40346d1`, `rate_limit_buckets` with
+  its `request_count >= 1` check and `expires_at` index). M2 and M5 required no
+  schema change.
 - `tests/` — pytest suite. `conftest.py` forces tests onto
   `TEST_DATABASE_URL`, refuses any database name not ending in `_test`, applies
-  migrations, and truncates `loyalty_transactions`, `marketplace_inquiries`,
-  `marketplace_listings`, `integration_api_keys`, `customers`, `suppliers`,
-  `stock_movements`, `inventory_batches`, `user_sessions`, `users`, `products`,
-  and `pharmacies` before and after each test.
+  migrations, and truncates `rate_limit_buckets`, `loyalty_transactions`,
+  `marketplace_inquiries`, `marketplace_listings`, `integration_api_keys`,
+  `customers`, `suppliers`, `stock_movements`, `inventory_batches`,
+  `user_sessions`, `users`, `products`, and `pharmacies` before and after each
+  test.
 
-## 9. Automated tests after M6
+## 9. Automated tests after M7
 
-The backend suite currently contains **82 passing tests**. The 29 M1 tests
+The backend suite currently contains **92 passing tests**. The 29 M1 tests
 cover health, phone normalization, registration, password hashing, login,
 session expiry/revocation, CSRF origin checks, cache headers, and production
 cookie flags. The 9 M2 staff tests cover staff role/tenant rules, immediate
@@ -1108,6 +1160,26 @@ The 8 M6 tests (`tests/test_m6.py`) add:
   analysis parity, `last_used_at`, `401` + `WWW-Authenticate` for
   missing/wrong-scheme/unknown/revoked keys, and feed isolation
 
+The 10 M7 tests (`tests/test_hardening.py`) add:
+
+- Failed logins per normalized mobile: the third attempt is `429` with Persian
+  detail, `Retry-After`, `X-RateLimit-*`, and `Cache-Control: no-store`; a
+  correct password is also rejected while locked out; hashed buckets contain no
+  raw mobile; the same credentials work again once the fixed window passes
+- Successful login resets the mobile failure counter
+- Login requests per IP, including unknown mobile numbers
+- Registration per IP returns `429` and creates no partial pharmacy/user
+- Integration feed limits per API key (another key has its own bucket) and per
+  IP before key lookup (invalid-token attempts spend the IP allowance, and a
+  valid key is then throttled without updating `last_used_at`)
+- `RATE_LIMIT_ENABLED=false` disables bucket writes for local diagnostics
+- Oversized `Content-Length` returns `413` with the Persian message while
+  body-less requests still work under the same cap
+- `Permissions-Policy` is always present; HSTS appears only when
+  `APP_ENV=production`
+- `validate_production_settings` rejects insecure production origins and accepts
+  HTTPS origins and development settings
+
 The frontend is checked with `npm run lint` and `npm run build` (TypeScript
 strict checking plus Vite production build).
 
@@ -1122,25 +1194,29 @@ strict checking plus Vite production build).
 - Local PostgreSQL listens on localhost for development. Production deployment
   must use HTTPS, `Secure` cookies, strong secrets, a restricted database role,
   and network access controls.
-- M1 deliberately does not include password reset, SMS verification, or rate
-  limiting. M2 adds owner-managed staff accounts but not ownership transfer,
-  multiple owners, staff invitations, self-service profile editing, or an audit
-  log. M3 adds the product catalog, M4 adds stock batches and movement history,
-  M5 adds alerts, reports, Excel exports/template, and validated product
-  import, and M6 adds deterministic inventory analysis, suppliers, the loyalty
-  ledger, the B2B marketplace, and read-only integration keys. Purchasing
-  orders, supplier invoicing, demand forecasting, and an external LLM assistant
-  are still future work. Excel import only creates new products from the
-  standard template — it does not update, archive, or delete existing products
-  and does not import batches or movements. Stock movements and loyalty ledger
-  entries are append-only at the API level (no edit or delete routes) and the
-  database enforces quantity/type/sign checks, though the application database
-  role still owns the tables during local development.
+- M1 through M6 deliberately do not include password reset, SMS verification,
+  or two-factor authentication. M2 adds owner-managed staff accounts but not
+  ownership transfer, multiple owners, staff invitations, self-service profile
+  editing, or an audit log. M3 adds the product catalog, M4 adds stock batches
+  and movement history, M5 adds alerts, reports, Excel exports/template, and
+  validated product import, M6 adds deterministic inventory analysis,
+  suppliers, the loyalty ledger, the B2B marketplace, and read-only integration
+  keys, and M7 adds production hardening: database-backed rate limits, request
+  size caps, extra security headers, production configuration validation, and
+  deployment documentation. Purchasing orders, supplier invoicing, demand
+  forecasting, and an external LLM assistant are still future work. Excel
+  import only creates new products from the standard template — it does not
+  update, archive, or delete existing products and does not import batches or
+  movements. Stock movements and loyalty ledger entries are append-only at the
+  API level (no edit or delete routes) and the database enforces
+  quantity/type/sign checks, though the application database role still owns the
+  tables during local development.
 - M6 integration keys are read-only (`alerts:read`, `analysis:read`), capped at
-  10 active keys per pharmacy, hashed with SHA-256, and immediately revocable,
-  but feeds and key creation have **no rate limiting** yet. Treat leaked keys
-  as compromised and revoke them; rate limiting, key rotation prompts, and
-  scope-specific enforcement are hardening work.
+  10 active keys per pharmacy, hashed with SHA-256, and immediately revocable;
+  M7 adds per-IP and per-key feed rate limits (120 requests per minute by
+  default). Key creation is protected only by the owner session and normal
+  request limits. Treat leaked keys as compromised and revoke them; key rotation
+  prompts and scope-specific limits are future work.
 - M6 inventory analysis is deterministic and rule-based. It does not call an
   LLM, forecast demand with statistics, or produce prescribing/treatment
   advice. Stock reductions are inferred only from negative count/adjustment
@@ -1165,8 +1241,84 @@ strict checking plus Vite production build).
   do not make arbitrary file parsing risk-free; for untrusted public uploads,
   run validation in an isolated worker with additional malware scanning and
   rate limits.
-- Rate limiting and deployment automation are part of production hardening.
-  Permissions are currently role-based per module; finer-grained permissions
-  can be added with future milestones.
-- Interactive API docs at `/docs` are useful in development and should be
-  restricted or disabled in the production configuration during hardening.
+- M7 rate limiting is fixed-window via PostgreSQL, which adds one upsert and
+  commit per limited request. There is no WAF, CAPTCHA, distributed proxy-layer
+  limiter, or alerting; expired bucket rows are cleaned opportunistically. The
+  client IP is the direct peer address unless Uvicorn runs with
+  `--proxy-headers` and a trusted `--forwarded-allow-ips` address behind a
+  reverse proxy. `RATE_LIMIT_ENABLED=false` exists for local diagnostics and
+  must never be used in production. Password reset, mobile ownership
+  verification (SMS OTP), 2FA, and an admin audit log are still not built.
+- Request body caps rely on `Content-Length`; chunked uploads without that
+  header are not capped by the middleware (the Excel import route enforces a
+  hard 2 MiB read limit). For untrusted public deployments, enforce request
+  size limits at the reverse proxy too.
+- Deployment automation (CI/CD, container images, database backup automation,
+  monitoring/alerting, and log shipping) is not included; the release
+  checklist, reverse-proxy examples, systemd unit, backup commands, and
+  rollback procedure live in [`deployment.md`](deployment.md). Permissions are
+  currently role-based per module; finer-grained permissions remain future work.
+- Interactive API docs at `/docs` and `/openapi.json` are enabled in all
+  environments and should be blocked or disabled at the reverse proxy (or
+  behind network restrictions) in production; the example proxy config in
+  [`deployment.md`](deployment.md) does not expose them.
+
+## 11. Hardening and release (implemented in M7)
+
+M7 is the final MVP milestone. It does not change API response shapes from M6;
+it protects existing endpoints and documents production operation.
+
+### Rate limiting
+
+- Counters are stored in PostgreSQL (`rate_limit_buckets`) rather than process
+  memory so multiple Uvicorn workers share limits and restarts do not reset
+  them. Each scope uses a fixed window.
+- Identifiers are hashed with SHA-256 before storage: bucket keys look like
+  `login-mobile:<32 hex>` and never contain raw IP addresses, mobile numbers,
+  or API key IDs. Raw values are not logged by the limiter.
+- `app/core/rate_limit.py` performs one atomic
+  `INSERT … ON CONFLICT DO UPDATE … RETURNING` per check. If the stored
+  `expires_at` has passed, the same statement resets the window and count to
+  `1`; otherwise it increments. It then commits and returns the decision.
+- Exceeding a limit raises `RateLimitExceeded`; `main.py` converts it to `429`
+  with the Persian message
+  `تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی بعد دوباره تلاش کنید.`, plus
+  `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining: 0`, and
+  `X-RateLimit-Reset` (Unix seconds). The response also receives
+  `Cache-Control: no-store` from the middleware.
+- Defaults (all environment-configurable):
+
+  | Scope | Identifier | Default | Window | When counted |
+  |---|---|---|---|---|
+  | `register-ip` | client IP | 10 | 3600 s | Top of registration service, before any writes |
+  | `login-ip` | client IP | 60 | 900 s | Start of login, every request |
+  | `login-mobile` | normalized mobile | 10 | 900 s | Before password verification; cleared on success |
+  | `integration-ip` | client IP | 120 | 60 s | Before parsing/looking up the Bearer token |
+  | `integration-key` | API key row ID | 120 | 60 s | After key lookup, before `last_used_at` update |
+
+- A successful login commits the session and clears the `login-mobile` bucket.
+  Failed logins before the limit still return the generic `401`; requests after
+  the limit return `429` before Argon2 runs, reducing CPU abuse. Unknown or
+  inactive mobile numbers also consume the mobile bucket.
+- `RATE_LIMIT_ENABLED=false` bypasses counting for local diagnostics or load
+  tests; it must stay `true` in production.
+- Cleanup of expired `rate_limit_buckets` rows runs opportunistically at most
+  once every five minutes per process.
+
+### Request and response hardening
+
+- Middleware checks `Content-Length` against `MAX_REQUEST_BODY_BYTES` (default
+  `4_000_000`) and returns `413` with `حجم درخواست بیش از حد مجاز است.` before
+  routing. The Excel import endpoint keeps its own 2 MiB hard read cap.
+- Every response carries `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and
+  `Permissions-Policy: camera=(), microphone=(), geolocation=()`. In production,
+  `Strict-Transport-Security: max-age=31536000` is added.
+- `validate_production_settings` runs first in `create_app()`: when
+  `APP_ENV=production`, every configured `ALLOWED_ORIGINS` entry must start
+  with `https://`, otherwise startup fails with `RuntimeError`. An empty list is
+  valid for same-origin deployments.
+- Production setup, reverse-proxy examples, backups, and rollback are documented
+  in [`deployment.md`](deployment.md). Pagination and streaming exports remain
+  deferred; list endpoints keep their documented row limits and are intended for
+  small-to-medium data sets.

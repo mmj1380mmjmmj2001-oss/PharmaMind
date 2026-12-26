@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
 from app.core.phone import normalize_iranian_mobile
+from app.core.rate_limit import clear_bucket, enforce_limit
 from app.core.security import (
     generate_session_token,
     hash_password,
@@ -64,8 +65,20 @@ def _create_session(db: Session, user: User, now: datetime | None = None) -> str
     return raw_token
 
 
-def register_pharmacy(db: Session, data: RegisterRequest) -> tuple[User, str]:
+def register_pharmacy(
+    db: Session, data: RegisterRequest, client_ip: str = "unknown"
+) -> tuple[User, str]:
     """Create a pharmacy, its owner account, and a login session atomically."""
+
+    settings = get_settings()
+    enforce_limit(
+        db,
+        scope="register-ip",
+        identifier=client_ip,
+        limit=settings.rate_limit_register_per_ip,
+        window_seconds=settings.rate_limit_register_window_seconds,
+        enabled=settings.rate_limit_enabled,
+    )
 
     mobile_number = normalize_iranian_mobile(data.mobile_number)
 
@@ -100,10 +113,35 @@ def register_pharmacy(db: Session, data: RegisterRequest) -> tuple[User, str]:
     return owner, raw_token
 
 
-def authenticate_user(db: Session, data: LoginRequest) -> tuple[User, str]:
+def authenticate_user(
+    db: Session, data: LoginRequest, client_ip: str = "unknown"
+) -> tuple[User, str]:
     """Verify credentials, create a session, and return the user and raw token."""
 
+    settings = get_settings()
+    enabled = settings.rate_limit_enabled
+    window_seconds = settings.rate_limit_login_window_seconds
+    enforce_limit(
+        db,
+        scope="login-ip",
+        identifier=client_ip,
+        limit=settings.rate_limit_login_per_ip,
+        window_seconds=window_seconds,
+        enabled=enabled,
+    )
+
     mobile_number = normalize_iranian_mobile(data.mobile_number)
+    # Failed attempts are counted per normalized mobile number; a successful
+    # login below clears the bucket so only failures consume the allowance.
+    enforce_limit(
+        db,
+        scope="login-mobile",
+        identifier=mobile_number,
+        limit=settings.rate_limit_failed_logins_per_mobile,
+        window_seconds=window_seconds,
+        enabled=enabled,
+    )
+
     user = db.scalar(
         select(User).options(joinedload(User.pharmacy)).where(User.mobile_number == mobile_number)
     )
@@ -115,6 +153,9 @@ def authenticate_user(db: Session, data: LoginRequest) -> tuple[User, str]:
 
     if not verify_password(user.password_hash, data.password) or not user.is_active:
         raise InvalidCredentialsError
+
+    if enabled:
+        clear_bucket(db, scope="login-mobile", identifier=mobile_number)
 
     now = datetime.now(UTC)
     if password_needs_rehash(user.password_hash):

@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     app_name: str = "PharmaMind AI"
     app_env: Literal["development", "test", "production"] = "development"
-    app_version: str = "0.7.0"
+    app_version: str = "0.8.0"
     api_v1_prefix: str = "/api/v1"
 
     # SQLAlchemy connection URL, for example:
@@ -41,8 +41,26 @@ class Settings(BaseSettings):
     session_ttl_hours: int = Field(default=168, ge=1, le=720)
 
     # Comma-separated browser origins allowed to send state-changing requests.
-    # Same-origin requests are always allowed automatically.
+    # Same-origin requests are always allowed automatically. In production only
+    # https:// origins are accepted.
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # M7 abuse protection: fixed-window limits stored in PostgreSQL so every
+    # worker process shares the same counters. Set RATE_LIMIT_ENABLED=false only
+    # for local diagnostics or load tests, never in production.
+    rate_limit_enabled: bool = True
+    rate_limit_login_per_ip: int = Field(default=60, ge=1)
+    rate_limit_login_window_seconds: int = Field(default=900, ge=1)
+    rate_limit_failed_logins_per_mobile: int = Field(default=10, ge=1)
+    rate_limit_register_per_ip: int = Field(default=10, ge=1)
+    rate_limit_register_window_seconds: int = Field(default=3600, ge=1)
+    rate_limit_integration_per_ip: int = Field(default=120, ge=1)
+    rate_limit_integration_per_key: int = Field(default=120, ge=1)
+    rate_limit_integration_window_seconds: int = Field(default=60, ge=1)
+
+    # Hard cap checked from Content-Length before route handling. Import files
+    # are separately capped at 2 MiB, so 4 MB leaves room for multipart overhead.
+    max_request_body_bytes: int = Field(default=4_000_000, ge=1024)
 
     @property
     def session_cookie_secure(self) -> bool:
@@ -59,6 +77,21 @@ class Settings(BaseSettings):
             for origin in self.allowed_origins.split(",")
             if origin.strip()
         }
+
+
+def validate_production_settings(settings: Settings) -> None:
+    """Reject insecure production configuration before the API starts."""
+
+    if settings.app_env != "production":
+        return
+    insecure_origins = sorted(
+        origin for origin in settings.allowed_origin_set if not origin.startswith("https://")
+    )
+    if insecure_origins:
+        raise RuntimeError(
+            "Production ALLOWED_ORIGINS must contain only https:// origins. "
+            "Update backend/.env or the environment variables before starting."
+        )
 
 
 @lru_cache

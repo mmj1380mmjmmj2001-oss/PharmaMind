@@ -230,10 +230,10 @@ export default function WorkspaceShell({ activePage, children }: WorkspaceShellP
               <span className="grid h-7 w-7 place-items-center rounded-lg bg-emerald-100 text-emerald-700">
                 <Sparkles size={15} aria-hidden="true" />
               </span>
-              <p className="text-xs font-bold text-slate-700">گام بعدی</p>
+              <p className="text-xs font-bold text-slate-700">نسخه پایدار</p>
             </div>
             <p className="mt-2.5 text-xs leading-5 text-slate-500">
-              گام بعدی: مقاوم‌سازی امنیتی، آزمون‌های پایانی و آماده‌سازی انتشار نسخه پایدار.
+              مقاوم‌سازی امنیتی، محدودسازی درخواست‌ها، آزمون‌های پایانی و راهنمای استقرار تکمیل شد؛ نسخه پایدار آماده انتشار است.
             </p>
           </div>
           <p className="mt-3 text-center text-[10px] text-slate-400">

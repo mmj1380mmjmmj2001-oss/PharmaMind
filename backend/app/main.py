@@ -17,10 +17,12 @@ from app.api.products import router as products_router
 from app.api.reports import router as reports_router
 from app.api.staff import router as staff_router
 from app.api.suppliers import router as suppliers_router
-from app.core.config import get_settings
+from app.core.config import get_settings, validate_production_settings
 from app.core.database import engine
+from app.core.rate_limit import RATE_LIMIT_MESSAGE, RateLimitExceeded
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+MAX_REQUEST_BODY_MESSAGE = "حجم درخواست بیش از حد مجاز است."
 
 
 @asynccontextmanager
@@ -33,24 +35,52 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    validate_production_settings(settings)
     application = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
         description=(
             "AI-powered pharmacy management platform. "
-            "M6 includes pharmacy registration, secure sessions, staff accounts, "
-            "role-based access control, a tenant-isolated product catalog, "
-            "inventory batches with expiry tracking, receiving, counts, "
+            "Stable release includes secure pharmacy registration and sessions, "
+            "staff accounts, role-based access control, a tenant-isolated product "
+            "catalog, inventory batches with expiry tracking, receiving, counts, "
             "adjustments, append-only movement history, actionable alerts, "
             "inventory reports, Excel exports, validated Excel product import, "
-            "supplier management, a loyalty points ledger, a pharmacy-to-pharmacy "
-            "B2B marketplace, deterministic inventory analysis, and revocable "
-            "read-only integration keys."
+            "deterministic inventory analysis, supplier management, a loyalty "
+            "points ledger, a pharmacy-to-pharmacy B2B marketplace, revocable "
+            "read-only integration keys, and database-backed rate limiting for "
+            "login, registration, and external feeds."
         ),
         docs_url="/docs",
         redoc_url=None,
         lifespan=lifespan,
     )
+
+    @application.exception_handler(RateLimitExceeded)
+    async def rate_limit_handler(_: Request, exc: RateLimitExceeded) -> JSONResponse:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": RATE_LIMIT_MESSAGE},
+            headers={
+                "Retry-After": str(exc.retry_after_seconds),
+                "X-RateLimit-Limit": str(exc.limit),
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(int(exc.reset_at.timestamp())),
+            },
+        )
+
+    def harden_response(request: Request, response: Response) -> Response:
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        if settings.app_env == "production":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        if request.url.path.startswith(settings.api_v1_prefix):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     @application.middleware("http")
     async def security_middleware(request: Request, call_next) -> Response:
@@ -61,18 +91,31 @@ def create_app() -> FastAPI:
                 request_origin = f"{request.url.scheme}://{request.url.netloc}"
                 allowed_origins = settings.allowed_origin_set | {request_origin}
                 if origin.rstrip("/") not in allowed_origins:
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": "درخواست از مبدأ نامعتبر رد شد."},
+                    return harden_response(
+                        request,
+                        JSONResponse(
+                            status_code=403,
+                            content={"detail": "درخواست از مبدأ نامعتبر رد شد."},
+                        ),
                     )
 
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                body_length = int(content_length)
+            except ValueError:
+                body_length = 0
+            if body_length > settings.max_request_body_bytes:
+                return harden_response(
+                    request,
+                    JSONResponse(
+                        status_code=413,
+                        content={"detail": MAX_REQUEST_BODY_MESSAGE},
+                    ),
+                )
+
         response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        if request.url.path.startswith(settings.api_v1_prefix):
-            response.headers.setdefault("Cache-Control", "no-store")
-        return response
+        return harden_response(request, response)
 
     application.include_router(health_router, prefix=settings.api_v1_prefix)
     application.include_router(auth_router, prefix=settings.api_v1_prefix)
