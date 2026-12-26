@@ -20,6 +20,16 @@ _password_hasher = PasswordHasher(
 )
 
 
+def validate_password_policy(password: str) -> str:
+    """Enforce the shared password rule and return the password unchanged."""
+
+    if not any(character.isalpha() for character in password) or not any(
+        character.isdigit() for character in password
+    ):
+        raise ValueError("رمز عبور باید شامل حرف و رقم باشد.")
+    return password
+
+
 def hash_password(password: str) -> str:
     """Return an Argon2id hash suitable for storing in the database."""
 

@@ -19,6 +19,21 @@ export function RequireAuth() {
   return <Outlet />
 }
 
+/** Restricts a route to the signed-in owner of the pharmacy. */
+export function RequireOwner() {
+  const { user } = useAuth()
+
+  if (!user) {
+    return <Navigate to="/login" replace />
+  }
+
+  if (user.role !== 'owner') {
+    return <Navigate to="/" replace />
+  }
+
+  return <Outlet />
+}
+
 /** Keeps signed-in users away from the login and registration pages. */
 export function PublicOnly() {
   const { user, status } = useAuth()

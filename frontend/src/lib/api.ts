@@ -39,7 +39,22 @@ export type User = {
   mobile_number: string
   role: UserRole
   is_active: boolean
+  created_at: string
   pharmacy: Pharmacy | null
+}
+
+export type StaffRole = 'manager' | 'employee'
+
+export type StaffCreatePayload = {
+  full_name: string
+  mobile_number: string
+  password: string
+  role: StaffRole
+}
+
+export type StaffUpdatePayload = {
+  role?: StaffRole
+  is_active?: boolean
 }
 
 export type RegisterPayload = {
@@ -106,7 +121,7 @@ async function readErrorMessage(response: Response): Promise<string> {
 }
 
 type RequestOptions = {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PATCH'
   body?: unknown
   signal?: AbortSignal
 }
@@ -170,4 +185,19 @@ export function logout(): Promise<void> {
 
 export function getCurrentUser(signal?: AbortSignal): Promise<User> {
   return request<User>('/auth/me', { signal })
+}
+
+export function listStaff(signal?: AbortSignal): Promise<User[]> {
+  return request<User[]>('/staff', { signal })
+}
+
+export function createStaffMember(payload: StaffCreatePayload): Promise<User> {
+  return request<User>('/staff', { method: 'POST', body: payload })
+}
+
+export function updateStaffMember(
+  staffId: string,
+  payload: StaffUpdatePayload,
+): Promise<User> {
+  return request<User>(`/staff/${staffId}`, { method: 'PATCH', body: payload })
 }

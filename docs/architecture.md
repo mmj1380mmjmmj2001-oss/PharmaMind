@@ -1,8 +1,8 @@
 # PharmaMind AI — Architecture
 
 This document explains how the system is organized and why, using plain
-language. It describes what exists after **M1** (registration and secure login)
-and the guardrails later milestones must follow.
+language. It describes what exists after **M2** (staff accounts, roles, and
+cross-pharmacy isolation) and the guardrails later milestones must follow.
 
 ## 1. The big picture
 
@@ -72,12 +72,12 @@ Rules for current and future milestones:
 
 The `users.role` column reserves the full role list:
 
-| Role | Scope | Status after M1 |
+| Role | Scope | Status after M2 |
 |---|---|---|
 | `super_admin` | Internal platform operator; `pharmacy_id` must be `NULL` | Enum reserved; secure operator provisioning not built yet |
-| `owner` | Full access to their pharmacy | Created automatically by public registration |
-| `manager` | Day-to-day products, stock, imports, reports | Enum reserved; accounts arrive in M2 |
-| `employee` | Search, view stock, permitted stock operations | Enum reserved; accounts arrive in M2 |
+| `owner` | Full access to their pharmacy | Created automatically by public registration; manages staff |
+| `manager` | Day-to-day products, stock, imports, reports | Created by the owner through staff management; future module permissions to be added |
+| `employee` | Search, view stock, permitted stock operations | Created by the owner through staff management; future module permissions to be added |
 | `company_representative` | Future marketplace role | Reserved for a later phase |
 | `distributor` | Future marketplace role | Reserved for a later phase |
 
@@ -87,8 +87,35 @@ any client-supplied `role` or `is_active`; it always creates an `owner` with
 `is_active = true`.
 
 Permissions are enforced on the backend. Hiding a button is never considered
-security. FastAPI dependencies in `app/api/deps.py` provide `CurrentAuth` and a
-`require_roles(...)` helper for later role-restricted endpoints.
+security. FastAPI dependencies in `app/api/deps.py` provide `CurrentAuth`,
+`require_roles(...)`, and `OwnerAuth` (added in M2).
+
+### Staff accounts and owner-only management (implemented in M2)
+
+Only an `owner` can use the staff endpoints. Managers, employees, and other
+non-owner roles receive `403`; signed-out callers receive `401`.
+
+- **Listing** (`GET /api/v1/staff`) returns every user whose `pharmacy_id`
+  matches the signed-in owner's pharmacy, with the owner listed first.
+- **Creating** (`POST /api/v1/staff`) accepts only `manager` or `employee`.
+  Other roles are rejected with `422`. Extra request fields such as
+  `pharmacy_id` or `is_active` are ignored: the account always belongs to the
+  owner's pharmacy, starts active, and never becomes an owner. Mobile numbers
+  are globally unique, so a number already used in any pharmacy returns `409`.
+- **Updating** (`PATCH /api/v1/staff/{staff_id}`) can change `role`,
+  `is_active`, or both, and requires at least one non-null field. The target is
+  looked up with both its ID and the owner's `pharmacy_id`. A target in another
+  pharmacy or an unknown ID returns `404` rather than revealing that it exists.
+  The owner account is protected and cannot be changed through these endpoints
+  (`403`).
+- **Immediate effect:** every request resolves the user row from the database,
+  so a role change applies to existing sessions immediately. Deactivating a
+  user also revokes all of that user's open sessions in the same transaction.
+  Deactivated users cannot log in; after reactivation they must log in fresh,
+  and old revoked cookies remain invalid.
+- **No secrets:** staff responses use the same safe `UserOut` schema as `/me`,
+  including `created_at` and the pharmacy summary. Passwords are hashed with
+  Argon2id and never returned or logged.
 
 ## 4. Authentication and sessions (implemented in M1)
 
@@ -259,90 +286,112 @@ added:
    channels are never treated as verified pricing data.
 5. The assistant refuses patient diagnosis, prescribing, or treatment advice.
 
-## 7. Frontend structure after M1
+## 7. Frontend structure after M2
 
 - `src/main.tsx` — wraps the app in `BrowserRouter` and `AuthProvider`.
 - `src/App.tsx` — routes:
   - `/login` and `/register` are public-only; signed-in users are sent to `/`.
   - `/` is protected; signed-out visitors are sent to `/login`.
+  - `/staff` is nested under both `RequireAuth` and `RequireOwner`; signed-out
+    visitors go to `/login`, and non-owners are redirected to `/`.
   - unknown paths redirect to `/`.
 - `src/auth/AuthProvider.tsx` — loads `/auth/me` on startup, exposes `login`,
   `register`, `logout`, and holds the current user in memory only.
-- `src/auth/RouteGuards.tsx` — `RequireAuth` and `PublicOnly` guards plus a
-  loading screen while the session is checked.
+- `src/auth/RouteGuards.tsx` — `RequireAuth`, `RequireOwner`, and `PublicOnly`
+  guards plus a loading screen while the session is checked.
 - `src/pages/LoginPage.tsx` — mobile + password form with client validation,
   password visibility toggle, Persian error messages, and generic server error
   display.
 - `src/pages/RegisterPage.tsx` — pharmacy, optional license, owner, mobile,
   password, and confirmation fields with accessible inline errors and focus on
   the first invalid field.
-- `src/pages/DashboardPage.tsx` — protected M1 dashboard:
-  - RTL responsive sidebar/mobile navigation shell
+- `src/components/WorkspaceShell.tsx` — shared signed-in layout: RTL desktop
+  sidebar, top bar, mobile navigation, account summary, server-revoking logout,
+  and owner-only navigation links. Hiding links is convenience only; the API
+  enforces permissions.
+- `src/pages/DashboardPage.tsx` — protected workspace dashboard:
   - Real account details from the authenticated session
   - Live health/readiness status with retry
-  - Logout button with server revocation and error handling
+  - Owner call-to-action to manage users and permissions
   - Intentionally empty inventory statistics until real modules exist
-  - Updated milestone roadmap
-- `src/lib/api.ts` — typed fetch client, includes cookies, converts server
-  errors and network failures into Persian `ApiError` messages.
+  - Updated milestone roadmap (M2 done, M3 next)
+- `src/pages/StaffPage.tsx` — owner-only staff management:
+  - Real summary counts for users, managers, employees, and inactive accounts
+  - Form to create a manager or employee with inline validation, confirm
+    password, duplicate-mobile feedback, and accessible errors
+  - Staff list with Persian role labels, formatted mobile numbers, Jalali
+    membership dates, owner protection, role selector, and activate/deactivate
+    actions with pending, success, and error states
+  - Loading, retry, and empty states
+- `src/lib/api.ts` — typed fetch client, includes cookies, supports `PATCH`,
+  and converts server errors and network failures into Persian `ApiError`
+  messages.
+- `src/lib/app-info.ts` — shared application version displayed in the UI.
 - `src/lib/format.ts` — Persian/Latin digit conversion, Iranian mobile
   normalization and display formatting, Jalali date formatting.
 - `src/lib/labels.ts` — Persian role names.
 - `src/components/` — reusable brand mark, auth visual frame, form field,
-  password input, form alert, and loading view.
+  password input, form alert, form notice, loading view, and workspace shell.
 
 All layout uses logical CSS properties and RTL-native flex/grid. The Vazirmatn
 font is bundled locally through `@fontsource-variable/vazirmatn`; the app does
 not depend on an external font CDN.
 
-## 8. Backend structure after M1
+## 8. Backend structure after M2
 
-- `app/main.py` — creates the FastAPI app, registers health and auth routers,
-  and applies origin checking and security headers.
+- `app/main.py` — creates the FastAPI app, registers health, auth, and staff
+  routers, and applies origin checking and security headers.
 - `app/core/config.py` — Pydantic settings loaded from environment and
   `backend/.env`: `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_ENV`,
   `APP_VERSION`, session cookie settings, and `ALLOWED_ORIGINS`.
 - `app/core/database.py` — SQLAlchemy engine, `SessionLocal`, `Base`, `get_db`.
-- `app/core/security.py` — Argon2id password helpers and session-token helpers.
+- `app/core/security.py` — Argon2id password helpers, shared password policy
+  validation, and session-token helpers.
 - `app/core/phone.py` — Iranian mobile normalization.
 - `app/models/` — `Pharmacy`, `User`, `UserRole`, `UserSession`.
 - `app/schemas/auth.py` — `RegisterRequest`, `LoginRequest`, `UserOut`,
-  `PharmacyOut`.
+  `PharmacyOut`. `created_at` is always serialized in UTC.
+- `app/schemas/staff.py` — `StaffCreateRequest` and `StaffUpdateRequest` with
+  strict role and password validation.
 - `app/services/auth_service.py` — registration, authentication, session
   resolution, revocation, and expected auth errors.
+- `app/services/staff_service.py` — tenant-scoped listing, creation, and
+  updates; role change and session revocation rules.
 - `app/api/auth.py` — thin routes for register/login/logout/me and cookie
   helpers.
-- `app/api/deps.py` — `CurrentAuth` dependency and `require_roles(...)`.
+- `app/api/staff.py` — thin owner-only routes for `/staff`; converts expected
+  service errors into clear Persian `403`, `404`, and `409` responses.
+- `app/api/deps.py` — `CurrentAuth`, `require_roles(...)`, and `OwnerAuth`.
 - `app/api/health.py` — `/api/v1/health` and `/api/v1/ready`.
-- `alembic/` — migration environment using the same settings, and the M1
-  migration creating the three tables, indexes, foreign keys, and check
-  constraints.
+- `alembic/` — migration environment using the same settings, and the existing
+  M1 migration creating the three tables, indexes, foreign keys, and check
+  constraints. M2 required no schema change.
 - `tests/` — pytest suite. `conftest.py` forces tests onto
   `TEST_DATABASE_URL`, refuses any database name not ending in `_test`, applies
   migrations, and truncates tables before and after each test.
 
-## 9. Automated tests after M1
+## 9. Automated tests after M2
 
-The backend suite currently contains **29 passing tests**:
+The backend suite currently contains **38 passing tests**. The 29 M1 tests
+cover health, phone normalization, registration, password hashing, login,
+session expiry/revocation, CSRF origin checks, cache headers, and production
+cookie flags. The 9 M2 staff tests add:
 
-- Health endpoint response, readiness database check, security headers
-- Iranian mobile normalization: Persian/Arabic digits, spaces, `+98`, `0098`,
-  `98`, and bare `9...` forms; rejection of invalid inputs
-- Registration creates pharmacy, owner, hashed password, and hashed session
-  token; cookie flags verified
-- Duplicate mobile registration in another format returns `409` without
-  creating extra rows
-- Weak/short passwords and invalid mobiles are rejected
-- Privilege-escalation fields (`role`, `is_active`) are ignored
-- `/auth/me` requires a session
-- Logout revokes the server-side session even if the old cookie is replayed
-- Wrong password and unknown mobile return the same `401` message
-- Login accepts normalized `+98` input and updates `last_login_at`
-- Expired sessions are rejected
-- Inactive users cannot use existing sessions or log in
-- Cross-origin state-changing requests are rejected; allowed origins succeed
-- Auth API responses are marked `Cache-Control: no-store`
-- Production settings require `Secure` cookies
+- Owner staff creation and listing returns safe user data, normalizes mobile
+  numbers, hashes passwords, and returns `Cache-Control: no-store`
+- Duplicate mobile registration is rejected across different pharmacies with
+  `409` and does not create or move a user
+- Staff creation/update validation rejects bad input, owner/super-admin roles,
+  empty or null updates, and ignores privilege/tenant fields
+- Managers and employees receive `403` on staff list, create, and update; no
+  accounts or roles change
+- The owner account cannot be demoted or deactivated through staff endpoints
+- Role changes apply immediately to existing sessions; deactivation revokes all
+  open sessions, blocks login, and reactivation still requires a fresh login
+- Two pharmacies are isolated for staff listing, creation, and updates; targets
+  in another pharmacy return `404` and request-body `pharmacy_id` is ignored
+- Signed-out staff requests receive `401`
+- Cross-origin staff creation is rejected and creates no rows
 
 The frontend is checked with `npm run lint` and `npm run build` (TypeScript
 strict checking plus Vite production build).
@@ -358,8 +407,11 @@ strict checking plus Vite production build).
 - Local PostgreSQL listens on localhost for development. Production deployment
   must use HTTPS, `Secure` cookies, strong secrets, a restricted database role,
   and network access controls.
-- M1 deliberately does not include staff management, password reset, SMS
-  verification, rate limiting, or production deployment automation. M2 adds
-  staff accounts and permissions; M7 covers hardening and deployment.
+- M1 deliberately does not include password reset, SMS verification, or rate
+  limiting. M2 adds owner-managed staff accounts but not ownership transfer,
+  multiple owners, staff invitations, self-service profile editing, or an audit
+  log. Rate limiting and deployment automation are part of production hardening
+  (M7). The staff page and API are owner-only today; finer-grained permissions
+  for future product and inventory modules will be added with those modules.
 - Interactive API docs at `/docs` are useful in development and should be
   restricted or disabled in the production configuration during hardening.

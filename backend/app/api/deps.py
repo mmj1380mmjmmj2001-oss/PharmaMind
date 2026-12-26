@@ -35,7 +35,7 @@ CurrentAuth = Annotated[AuthContext, Depends(get_current_auth)]
 def require_roles(*allowed_roles: UserRole) -> Callable[[AuthContext], AuthContext]:
     """Build a dependency that allows only the listed roles.
 
-    Usage in a later milestone:
+    Usage:
         OwnerAuth = Annotated[AuthContext, Depends(require_roles(UserRole.OWNER))]
     """
 
@@ -48,3 +48,6 @@ def require_roles(*allowed_roles: UserRole) -> Callable[[AuthContext], AuthConte
         return auth
 
     return role_checker
+
+
+OwnerAuth = Annotated[AuthContext, Depends(require_roles(UserRole.OWNER))]

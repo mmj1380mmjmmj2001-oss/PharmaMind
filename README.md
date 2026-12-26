@@ -3,22 +3,34 @@
 AI-powered pharmacy management and pharmaceutical intelligence platform, designed
 for pharmacies in Iran and built to support future international expansion.
 
-The current milestone is **M1 — Pharmacy registration and secure login**:
+The current milestone is **M2 — Staff accounts, roles, and cross-pharmacy
+isolation**:
 
-- Pharmacy registration that atomically creates one pharmacy and its owner
-- Login with Iranian mobile number and password
-- Argon2id password hashing and server-side opaque sessions
-- `HttpOnly` session cookie with logout and expiry handling
-- Protected dashboard showing the real signed-in user and pharmacy
-- Persian-first, RTL, responsive pages for login, registration, and dashboard
-- Alembic migration for `pharmacies`, `users`, and `user_sessions`
-- Automated backend tests covering the important authentication rules
+- Owner-only staff management page and API
+- Pharmacy owners can create active `manager` and `employee` accounts
+- Owners can list the real users of their own pharmacy, change roles, and
+  activate or deactivate accounts
+- Role changes take effect immediately; deactivation revokes all open
+  sessions for that user in the same transaction
+- Manager and employee accounts receive `403` on staff APIs and cannot open the
+  staff workspace
+- Cross-pharmacy isolation: owners cannot list or change another pharmacy's
+  users, and new staff accounts always belong to the owner's own pharmacy
+- Staff-created accounts are never allowed to become `owner` or `super_admin`,
+  and the owner account cannot be changed through staff endpoints
+- Responsive, Persian-first RTL workspace layout with Jalali membership dates
+- Automated backend tests covering staff rules, permissions, session
+  revocation, and two-pharmacy isolation
 
-M1 builds on the **M0 foundation**: FastAPI, PostgreSQL, SQLAlchemy, Alembic,
-React + TypeScript + Vite, Tailwind CSS, and the Vazirmatn font.
+M2 builds on **M1** (pharmacy registration, Argon2id passwords, server-side
+`HttpOnly` cookie sessions, protected login/logout) and the **M0 foundation**
+(FastAPI, PostgreSQL, SQLAlchemy, Alembic, React + TypeScript + Vite, Tailwind
+CSS, Vazirmatn).
 
-No inventory features exist yet; they arrive in later milestones. No real
-patient data is used, and there is no fake sample data in the interface.
+M2 requires **no new database migration** because the M1 tables already contain
+the user role, active flag, and pharmacy relationship. No inventory features
+exist yet; they arrive in later milestones. No real patient data is used, and
+there is no fake sample data in the interface.
 
 For a beginner-friendly explanation of the design, read
 [`docs/architecture.md`](docs/architecture.md).
@@ -31,6 +43,7 @@ For a beginner-friendly explanation of the design, read
 │   ├── app/
 │   │   ├── api/
 │   │   │   ├── auth.py             Register, login, logout, current user
+│   │   │   ├── staff.py            Owner-only staff management endpoints
 │   │   │   ├── deps.py             Current-user dependency and role checks
 │   │   │   └── health.py           Health and database readiness
 │   │   ├── core/
@@ -42,14 +55,19 @@ For a beginner-friendly explanation of the design, read
 │   │   │   ├── pharmacy.py
 │   │   │   ├── user.py
 │   │   │   └── user_session.py
-│   │   ├── schemas/auth.py         Request and response shapes
-│   │   ├── services/auth_service.py  Authentication business rules
+│   │   ├── schemas/
+│   │   │   ├── auth.py             Auth request/response shapes
+│   │   │   └── staff.py            Staff create/update request shapes
+│   │   ├── services/
+│   │   │   ├── auth_service.py     Authentication business rules
+│   │   │   └── staff_service.py    Staff rules and tenant isolation
 │   │   └── main.py                 App entry point and security headers
 │   ├── alembic/
 │   │   └── versions/de3aba9328f2_create_pharmacies_users_and_sessions.py
 │   ├── tests/
 │   │   ├── conftest.py             Test database safeguards and fixtures
 │   │   ├── test_auth.py            Registration, login, sessions, CSRF
+│   │   ├── test_staff.py           Staff roles, permissions, isolation
 │   │   ├── test_health.py          Health, readiness, security headers
 │   │   └── test_phone.py           Mobile normalization cases
 │   ├── .env.example                Template for local configuration
@@ -62,16 +80,18 @@ For a beginner-friendly explanation of the design, read
 │       │   ├── AuthProvider.tsx    Loads and updates the signed-in user
 │       │   ├── RouteGuards.tsx     Protected and public-only routes
 │       │   └── useAuth.ts          Auth hook
-│       ├── components/             Brand, auth layout, fields, alerts
+│       ├── components/             Workspace shell, auth layout, fields, alerts
 │       ├── lib/
 │       │   ├── api.ts              Typed API client
+│       │   ├── app-info.ts         Shared application version
 │       │   ├── format.ts           Persian digits, mobile, Jalali date
 │       │   ├── labels.ts           Persian role labels
 │       │   └── styles.ts           Shared form styles
 │       ├── pages/
 │       │   ├── LoginPage.tsx
 │       │   ├── RegisterPage.tsx
-│       │   └── DashboardPage.tsx   Protected M1 dashboard
+│       │   ├── DashboardPage.tsx   Protected workspace dashboard
+│       │   └── StaffPage.tsx       Owner-only staff management page
 │       ├── App.tsx                 Routes
 │       ├── main.tsx                Providers and entry point
 │       └── index.css               Tailwind CSS and RTL base styles
@@ -92,10 +112,12 @@ For a beginner-friendly explanation of the design, read
 | PostgreSQL | 16.16 | Store application data |
 | `uv` | 0.14.0 | Manage the Python version and packages |
 
-Key packages added in M1:
+Key packages added in M1 (reused by M2):
 
 - Backend: `argon2-cffi` 25.1.0
 - Frontend: `react-router-dom` 7.18.8
+
+M2 adds no new packages.
 
 On a different Windows 10 computer, install Git, Node.js LTS, Python 3.12, and
 PostgreSQL 16 first. `uv` is optional but useful when the official Python
@@ -164,10 +186,10 @@ From `frontend`:
 npm install
 ```
 
-### Updating an existing M0 checkout to M1
+### Updating an existing earlier checkout to M2
 
 The current machine has already done this. On another computer that previously
-had M0, run from the project root:
+had M0 or M1, run from the project root:
 
 ```powershell
 cd backend
@@ -176,6 +198,9 @@ cd backend
 cd ..\frontend
 npm install
 ```
+
+M2 adds no new packages and no new migration beyond M1, but these commands
+confirm the environment, dependencies, and database are current.
 
 ## Run the application in development
 
@@ -210,17 +235,25 @@ npm run dev
 Open <http://localhost:5173> in a browser. The frontend sends `/api` requests
 through Vite's development proxy to the backend.
 
-### Try registration and login
+### Try registration, login, and staff management
 
 1. Open <http://localhost:5173>. Because you are not signed in, the app sends
    you to the login page.
 2. Choose **«ثبت‌نام داروخانه»** and create a pharmacy with its first owner.
    The owner is signed in automatically after successful registration.
 3. The protected dashboard shows the pharmacy name, owner name, role, mobile
-   number, and live API/database status.
-4. Use **«خروج»** to end the session. The server revokes it, not just the
+   number, and live API/database status. The owner sees a link to
+   **«کاربران و دسترسی‌ها»**.
+4. Open that page to see the owner account and create a manager or employee
+   with a name, mobile number, role, and initial password.
+5. Change a staff member's role from the row menu, or use **«غیرفعال‌سازی»** to
+   block login and revoke all open sessions for that user. **«فعال‌سازی»**
+   allows them to log in again with a fresh session.
+6. Use **«خروج»** to end the owner session. The server revokes it, not just the
    browser.
-5. Log in again with the same mobile number and password.
+7. Log in as the manager or employee with the mobile number and password you
+   assigned. Their dashboard shows only their own real account details and no
+   staff management link. Visiting `/staff` sends them back to `/`.
 
 There are no pre-seeded accounts. Create your own local account through the
 registration page. The interface intentionally shows `—` for inventory
@@ -255,6 +288,38 @@ Important behavior:
 - In development the cookie has `HttpOnly`, `SameSite=Lax`, and `Path=/`. When
   `APP_ENV=production`, it also requires `Secure` (HTTPS).
 
+## Staff API (M2)
+
+All staff endpoints are under `/api/v1`, require a signed-in owner, and always
+derive the pharmacy from the session:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/staff` | List users in the owner's pharmacy, with the owner first |
+| `POST` | `/staff` | Create an active `manager` or `employee` account |
+| `PATCH` | `/staff/{staff_id}` | Change a staff member's `role` and/or `is_active` |
+
+Important behavior:
+
+- Managers, employees, and other non-owner roles receive `403` with
+  `شما به این بخش دسترسی ندارید.` on every staff endpoint.
+- Signed-out requests receive `401`.
+- Only `manager` and `employee` can be created through the staff endpoint.
+  Sending roles such as `owner` or `super_admin` is rejected with `422`.
+- Extra fields such as `pharmacy_id` or `is_active` in a create request are
+  ignored; the account is always created active in the owner's own pharmacy.
+- Mobile numbers remain globally unique. Reusing any registered number,
+  including one from another pharmacy or another format, returns `409`.
+- A user from another pharmacy, or an unknown ID, returns `404` so its
+  existence is not revealed. The owner account cannot be changed through these
+  endpoints (`403`).
+- A role change applies immediately to existing sessions because every request
+  resolves the user from the database. Deactivating a user revokes all open
+  sessions in the same transaction; reactivation requires a fresh login, and
+  old revoked cookies stay invalid.
+- Responses use the safe user shape, including `created_at` (UTC) and pharmacy
+  summary, and never include passwords or password hashes.
+
 ## Run the checks
 
 Backend tests (run from `backend`):
@@ -274,21 +339,30 @@ npm run lint
 npm run build
 ```
 
-**M1 verification results:**
+**M2 verification results:**
 
-- Backend tests: **29 passed**
-- Alembic migration applied to both development and test databases
+- Backend tests: **38 passed** (29 M1 tests plus 9 staff/M2 tests)
+- Alembic: both development and test databases are at revision `de3aba9328f2`;
+  no M2 migration was needed and both databases are clean of test rows
 - Frontend lint: **clean**
 - Frontend production build: **succeeded**
-- Browser flow verified end to end: registration → protected dashboard → page
-  reload keeps session → logout revokes session → protected route redirects to
-  login → duplicate registration is rejected → wrong password is rejected →
-  correct login succeeds
-- Cookie verified in the browser as `HttpOnly`, `SameSite=Lax`, and absent
-  after logout
-- Tested layouts at desktop width and mobile widths (390 px and auth pages at
-  320 px): RTL direction, no page-level horizontal overflow, and no JavaScript
-  exceptions
+- Browser flow verified end to end: owner registration → owner dashboard link →
+  staff page shows the real owner account → empty-form validation → manager and
+  employee creation → duplicate mobile rejected → real summary counts update →
+  role change manager ↔ employee → deactivation blocks login and revokes
+  sessions → reactivation allows login again
+- Non-owner checks: manager and employee see no staff navigation and `/staff`
+  redirects them to `/`; staff API returns `403` for both roles and `401` when
+  signed out
+- Cross-pharmacy isolation verified by automated tests: listing, updating, and
+  creating staff cannot cross pharmacy boundaries
+- Cookie verified in the browser as `HttpOnly` and `SameSite=Lax`; passwords and
+  hashes never appear in the UI or staff API responses
+- Tested staff and dashboard layouts at desktop width and mobile widths (390 px
+  and 320 px): RTL direction, no page-level horizontal overflow, and no
+  JavaScript exceptions
+
+The M1 authentication tests remain in the same 38-test suite.
 
 The headless-browser script used for the manual verification is a temporary
 testing aid, not part of the application. The committed automated tests are the
@@ -309,8 +383,9 @@ pytest suite and frontend lint/build.
 
 ## Migrations
 
-A migration for the M1 tables already exists at
+A migration for the tables already exists at
 `backend/alembic/versions/de3aba9328f2_create_pharmacies_users_and_sessions.py`.
+M2 did not change the schema, so no new migration was generated.
 
 Whenever database models are added or changed in later milestones, create and
 apply a migration from `backend`:
@@ -329,9 +404,10 @@ Review every generated migration before applying it.
 - **M1 — Registration and secure login (done):** pharmacy registration, owner
   account, password hashing, server-side cookie sessions, logout, protected
   dashboard.
-- **M2 — Staff and permissions (next):** owner creates manager/employee
-  accounts, role permissions, cross-pharmacy isolation tests.
-- **M3 — Product catalog:** product add/edit/archive and search.
+- **M2 — Staff accounts and permissions (done):** owner-only staff management,
+  manager/employee creation, role changes, immediate session revocation on
+  deactivation, protected staff page, and cross-pharmacy isolation tests.
+- **M3 — Product catalog (next):** product add/edit/archive and search.
 - **M4 — Inventory:** batches, expiry dates, stock receiving, counts,
   adjustments, and movement history.
 - **M5 — Dashboard and alerts:** inventory value, low stock, near-expiry items.

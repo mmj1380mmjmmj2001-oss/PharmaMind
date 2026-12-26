@@ -1,9 +1,10 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 
-import { PublicOnly, RequireAuth } from './auth/RouteGuards'
+import { PublicOnly, RequireAuth, RequireOwner } from './auth/RouteGuards'
 import DashboardPage from './pages/DashboardPage'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
+import StaffPage from './pages/StaffPage'
 
 export default function App() {
   return (
@@ -15,6 +16,9 @@ export default function App() {
 
       <Route element={<RequireAuth />}>
         <Route path="/" element={<DashboardPage />} />
+        <Route element={<RequireOwner />}>
+          <Route path="/staff" element={<StaffPage />} />
+        </Route>
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

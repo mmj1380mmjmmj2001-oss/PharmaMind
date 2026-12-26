@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse, Response
 
 from app.api.auth import router as auth_router
 from app.api.health import router as health_router
+from app.api.staff import router as staff_router
 from app.core.config import get_settings
 from app.core.database import engine
 
@@ -29,7 +30,8 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         description=(
             "AI-powered pharmacy management platform. "
-            "M1 includes pharmacy registration, secure sessions, and a protected dashboard."
+            "M2 includes pharmacy registration, secure sessions, owner-managed "
+            "staff accounts, and role-based access control."
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -60,6 +62,7 @@ def create_app() -> FastAPI:
 
     application.include_router(health_router, prefix=settings.api_v1_prefix)
     application.include_router(auth_router, prefix=settings.api_v1_prefix)
+    application.include_router(staff_router, prefix=settings.api_v1_prefix)
     return application
 
 

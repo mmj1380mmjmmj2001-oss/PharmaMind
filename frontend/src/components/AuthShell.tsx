@@ -3,6 +3,8 @@ import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import BrandMark from './BrandMark'
+import { appVersion } from '../lib/app-info'
+import { toPersianDigits } from '../lib/format'
 
 type AuthShellProps = {
   children: ReactNode
@@ -85,7 +87,7 @@ export default function AuthShell({ children }: AuthShellProps) {
 
         <div className="relative flex items-center justify-between text-[11px] text-emerald-100/60">
           <span>فارمامایند · مدیریت هوشمند داروخانه</span>
-          <span>نسخه ۰.۲.۰</span>
+          <span>نسخه {toPersianDigits(appVersion)}</span>
         </div>
       </aside>
 
@@ -94,7 +96,7 @@ export default function AuthShell({ children }: AuthShellProps) {
           <div className="mb-7 flex items-center justify-between lg:hidden">
             <BrandMark />
             <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/10">
-              نسخه ۰.۲.۰
+              نسخه {toPersianDigits(appVersion)}
             </span>
           </div>
           {children}

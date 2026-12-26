@@ -1,11 +1,19 @@
 """Authentication request and response schemas."""
 
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    StringConstraints,
+    field_serializer,
+    field_validator,
+)
 
 from app.core.phone import normalize_iranian_mobile
+from app.core.security import validate_password_policy
 from app.models.user import UserRole
 
 
@@ -29,7 +37,14 @@ class UserOut(BaseModel):
     mobile_number: str
     role: UserRole
     is_active: bool
+    created_at: datetime
     pharmacy: PharmacyOut | None
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> datetime:
+        """Always expose account timestamps in UTC, regardless of database timezone."""
+
+        return value.astimezone(UTC)
 
 
 class RegisterRequest(BaseModel):
@@ -62,11 +77,7 @@ class RegisterRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def strong_enough_password(cls, value: str) -> str:
-        if not any(character.isalpha() for character in value) or not any(
-            character.isdigit() for character in value
-        ):
-            raise ValueError("رمز عبور باید شامل حرف و رقم باشد.")
-        return value
+        return validate_password_policy(value)
 
 
 class LoginRequest(BaseModel):
